@@ -119,8 +119,11 @@ export const InventarioSection: React.FC<InventarioSectionProps> = ({
     try {
       const { items, skipped } = await parseInventarioExcel(file);
       await onBulkImportExcel(items, skipped);
-    } catch {
-      onNotify('Error al leer el archivo Excel.', 'error');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Error al leer el archivo Excel.',
+        'error'
+      );
     } finally {
       setUploadingExcel(false);
       if (excelInputRef.current) excelInputRef.current.value = '';
@@ -181,7 +184,7 @@ export const InventarioSection: React.FC<InventarioSectionProps> = ({
             ref={excelInputRef}
             id="inputExcelInventario"
             type="file"
-            accept=".xlsx, .xls"
+            accept=".xlsx"
             onChange={handleExcelUpload}
             className="sr-only"
           />

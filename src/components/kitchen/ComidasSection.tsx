@@ -53,9 +53,22 @@ export const ComidasSection: React.FC<ComidasSectionProps> = ({
     0
   );
 
+  const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+  const MAX_RAW_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      onNotify('Solo se permiten imágenes JPG, PNG o WebP.', 'error');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    if (file.size > MAX_RAW_IMAGE_BYTES) {
+      onNotify('La fotografía supera el límite de 5 MB.', 'error');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     try {
       const compressed = await compressImageFile(file, 640, 0.72);
       setFotoDataUrl(compressed);
@@ -238,7 +251,7 @@ export const ComidasSection: React.FC<ComidasSectionProps> = ({
                 ref={fileInputRef}
                 id="fotoPlato"
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 onChange={handleFileChange}
                 className="sr-only"
               />

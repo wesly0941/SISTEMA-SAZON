@@ -15,8 +15,8 @@ import { LOGIN_HERO_IMAGE } from '../utils/format';
 interface LoginViewProps {
   clients: Client[];
   loadingData: boolean;
-  onLoginInternal: (username: string, password: string) => void;
-  onLoginClient: (clientName: string, accessKey: string) => void;
+  onLoginInternal: (username: string, password: string) => Promise<void>;
+  onLoginClient: (clientName: string, accessKey: string) => Promise<void>;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -30,15 +30,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [password, setPassword] = useState('');
   const [selectedClient, setSelectedClient] = useState('');
   const [clientPass, setClientPass] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleInternalSubmit = (e: React.FormEvent) => {
+  const handleInternalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onLoginInternal(username.trim(), password.trim());
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onLoginInternal(username.trim(), password);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleClientSubmit = (e: React.FormEvent) => {
+  const handleClientSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onLoginClient(selectedClient, clientPass.trim());
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onLoginClient(selectedClient, clientPass);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -210,10 +223,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                 <button
                   type="submit"
-                  className="mt-2 flex w-full min-h-12 items-center justify-center gap-2 rounded-lg bg-[#8B1E3F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#68132D] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B1E3F] focus-visible:ring-offset-2"
+                  disabled={submitting}
+                  className="mt-2 flex w-full min-h-12 items-center justify-center gap-2 rounded-lg bg-[#8B1E3F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#68132D] transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B1E3F] focus-visible:ring-offset-2"
                 >
-                  <span>Ingresar al Sistema</span>
-                  <ArrowRight className="h-4 w-4" />
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" />
+                  )}
+                  <span>{submitting ? 'Verificando...' : 'Ingresar al Sistema'}</span>
                 </button>
               </form>
             ) : (
@@ -267,10 +285,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                 <button
                   type="submit"
-                  className="mt-2 flex w-full min-h-12 items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-sm font-bold text-[#4A0E20] hover:bg-[#C39E2B] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] focus-visible:ring-offset-2"
+                  disabled={submitting}
+                  className="mt-2 flex w-full min-h-12 items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-sm font-bold text-[#4A0E20] hover:bg-[#C39E2B] transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] focus-visible:ring-offset-2"
                 >
-                  <span>Ingresar al Portal</span>
-                  <ArrowRight className="h-4 w-4" />
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" />
+                  )}
+                  <span>{submitting ? 'Verificando...' : 'Ingresar al Portal'}</span>
                 </button>
               </form>
             )}

@@ -74,10 +74,13 @@ export const ClientesSection: React.FC<ClientesSectionProps> = ({
               </label>
               <input
                 id="claveClienteInput"
-                type="text"
+                type="password"
+                minLength={6}
+                maxLength={128}
+                autoComplete="new-password"
                 value={clave}
                 onChange={(e) => setClave(e.target.value)}
-                placeholder="Ej: alpha2026"
+                placeholder="Mínimo 6 caracteres (se guarda cifrada)"
                 required
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-[#8B1E3F] focus:outline-none focus:ring-2 focus:ring-[#8B1E3F]/15"
               />
@@ -122,7 +125,8 @@ export const ClientesSection: React.FC<ClientesSectionProps> = ({
                         {c.nombre}
                       </p>
                       <p className="font-mono text-xs text-slate-500 mt-0.5">
-                        #{c.id} · Clave: {c.clave_portal || 'No asignada'}
+                        #{c.id} · Clave:{' '}
+                        {c.clave_asignada ? 'Protegida (cifrada)' : 'No asignada'}
                       </p>
                     </div>
                     <button
@@ -157,7 +161,13 @@ export const ClientesSection: React.FC<ClientesSectionProps> = ({
                           {c.nombre}
                         </td>
                         <td className="px-6 py-3 font-mono text-xs text-slate-700">
-                          {c.clave_portal || 'No asignada'}
+                          {c.clave_asignada ? (
+                            <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 font-sans text-xs font-semibold text-emerald-700">
+                              Protegida (cifrada)
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">No asignada</span>
+                          )}
                         </td>
                         <td className="px-6 py-3 text-right">
                           <button

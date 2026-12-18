@@ -67,6 +67,8 @@ export const UsuariosSection: React.FC<UsuariosSectionProps> = ({
               <input
                 id="nuevoUserNombre"
                 type="text"
+                minLength={3}
+                maxLength={40}
                 value={usuario}
                 onChange={(e) => setUsuario(e.target.value)}
                 placeholder="Ej: cocina, supervisor"
@@ -85,9 +87,12 @@ export const UsuariosSection: React.FC<UsuariosSectionProps> = ({
               <input
                 id="nuevoUserPass"
                 type="password"
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder="Mínimo 8 caracteres"
                 required
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#8B1E3F] focus:outline-none focus:ring-2 focus:ring-[#8B1E3F]/15"
               />

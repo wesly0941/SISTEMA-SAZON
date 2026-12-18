@@ -19,14 +19,13 @@ export interface CurrentUser {
 export interface SystemUser {
   id: number;
   usuario: string;
-  password: string;
   rol: 'cocina' | 'supervisor';
 }
 
 export interface Client {
   id: number;
   nombre: string;
-  clave_portal?: string | null;
+  clave_asignada?: boolean;
 }
 
 export interface ClientAsset {

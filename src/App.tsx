@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { db } from './lib/supabase';
-import { getCachedDishPhoto } from './lib/dishPhotos';
+import { ApiError, apiGet, apiPost } from './lib/api';
+import { clearDishPhotoCache, getCachedDishPhoto } from './lib/dishPhotos';
 import {
   ActiveSection,
   AttendanceRecord,
@@ -13,8 +13,9 @@ import {
   PayrollPayment,
   ServedDish,
   SystemUser,
+  UserRole,
 } from './types';
-import { formatBs, formatUSD, getTodayISO } from './utils/format';
+import { formatBs, formatUSD } from './utils/format';
 import { ToastContainer, ToastItem } from './components/ui/Toast';
 import { ConfirmModal } from './components/ui/ConfirmModal';
 import { ImageModal } from './components/ui/ImageModal';
@@ -45,12 +46,53 @@ const DEFAULT_PRICES: Record<string, number> = {
 
 const AUTO_SYNC_INTERVAL_MS = 30_000;
 
+const ROLE_ALLOWED_SECTIONS: Record<UserRole, ActiveSection[]> = {
+  cocina: [
+    'secComidas',
+    'secInsumosCocina',
+    'secDiarioCocina',
+    'secNominaCocina',
+  ],
+  supervisor: [
+    'secDashboardSup',
+    'secReportesCocina',
+    'secInventarioSup',
+    'secNominaSup',
+    'secPdfReportes',
+    'secClientesSup',
+    'secBienesSup',
+    'secPreciosPlatos',
+    'secUsuariosSup',
+  ],
+  cliente: ['secPortalClienteDeuda', 'secPortalClienteBienes'],
+};
+
+function defaultSectionForRole(role: UserRole): ActiveSection {
+  if (role === 'cocina') return 'secComidas';
+  if (role === 'supervisor') return 'secDashboardSup';
+  return 'secPortalClienteDeuda';
+}
+
 function getCurrentTimeLabel(): string {
   return new Date().toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+interface DataPayload {
+  usuarios?: SystemUser[];
+  clientes?: Client[];
+  bienesClientes?: ClientAsset[];
+  inventario?: InventoryItem[];
+  preciosPlatos?: Record<string, number>;
+  nomina?: Employee[];
+  asistencias?: AttendanceRecord[];
+  pagosNomina?: Record<string, PayrollPayment>;
+  registroComidas?: ServedDish[];
+  consumosDiarios?: DailyConsumption[];
+  tasaCambio?: number;
 }
 
 interface ConfirmState {
@@ -63,39 +105,10 @@ interface ConfirmState {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => {
-    try {
-      const saved = sessionStorage.getItem('sh_current_user');
-      return saved ? (JSON.parse(saved) as CurrentUser) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [activeSection, setActiveSection] = useState<ActiveSection>(() => {
-    try {
-      const saved = sessionStorage.getItem('sh_current_user');
-      if (saved) {
-        const parsed = JSON.parse(saved) as CurrentUser;
-        if (parsed.role === 'cocina') return 'secComidas';
-        if (parsed.role === 'supervisor') return 'secDashboardSup';
-        return 'secPortalClienteDeuda';
-      }
-    } catch {
-      // ignore
-    }
-    return 'secComidas';
-  });
-
-  const [tasaCambio, setTasaCambio] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('sh_tasa_cambio');
-      const parsed = saved ? parseFloat(saved) : 36.5;
-      return !isNaN(parsed) && parsed > 0 ? parsed : 36.5;
-    } catch {
-      return 36.5;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [activeSection, setActiveSection] =
+    useState<ActiveSection>('secComidas');
+  const [tasaCambio, setTasaCambio] = useState<number>(36.5);
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -113,7 +126,9 @@ export default function App() {
   const [preciosPlatos, setPreciosPlatos] =
     useState<Record<string, number>>(DEFAULT_PRICES);
   const [registroComidas, setRegistroComidas] = useState<ServedDish[]>([]);
-  const [consumosDiarios, setConsumosDiarios] = useState<DailyConsumption[]>([]);
+  const [consumosDiarios, setConsumosDiarios] = useState<DailyConsumption[]>(
+    []
+  );
   const [nomina, setNomina] = useState<Employee[]>([]);
   const [asistencias, setAsistencias] = useState<AttendanceRecord[]>([]);
   const [pagosNomina, setPagosNomina] = useState<
@@ -148,9 +163,26 @@ export default function App() {
     setConfirmState((prev) => ({ ...prev, open: false, action: null }));
   };
 
-  // =========================================================================
-  // SUPABASE LOADERS (OPTIMIZED PROJECTIONS + DIFF-GUARDED STATE)
-  // =========================================================================
+  const clearPrivateState = useCallback(() => {
+    lastHashRef.current = {};
+    clearDishPhotoCache();
+    setUsuariosSistema([]);
+    setBienesClientes([]);
+    setInventario([]);
+    setRegistroComidas([]);
+    setConsumosDiarios([]);
+    setNomina([]);
+    setAsistencias([]);
+    setPagosNomina({});
+    setPreciosPlatos(DEFAULT_PRICES);
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    clearPrivateState();
+    setCurrentUser(null);
+    notify('Tu sesión expiró. Inicia sesión nuevamente.', 'info');
+  }, [clearPrivateState, notify]);
+
   const applyIfChanged = useCallback(
     <T,>(key: string, value: T, setter: (next: T) => void) => {
       const signature = JSON.stringify(value);
@@ -162,370 +194,153 @@ export default function App() {
     []
   );
 
-  const cargarUsuariosBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('usuarios')
-      .select('id, usuario, password, rol');
-    if (!error && data) {
-      applyIfChanged('usuarios', data as SystemUser[], setUsuariosSistema);
-    }
-  }, [applyIfChanged]);
-
-  const cargarClientesBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('clientes')
-      .select('id, nombre, clave_portal');
-    if (!error && data) {
-      applyIfChanged('clientes', data as Client[], setClientes);
-    }
-  }, [applyIfChanged]);
-
-  const cargarBienesClientesBD = useCallback(
-    async (clienteFilter?: string) => {
-      try {
-        let query = db
-          .from('bienes_clientes')
-          .select('*')
-          .order('id', { ascending: false });
-        if (clienteFilter) {
-          query = query.eq('cliente', clienteFilter);
-        }
-        const { data, error } = await query;
-        if (!error && data) {
-          applyIfChanged(
-            `bienes_${clienteFilter || 'all'}`,
-            data as ClientAsset[],
-            setBienesClientes
+  const applyServerPayload = useCallback(
+    (data: DataPayload) => {
+      if (data.usuarios) {
+        applyIfChanged('usuarios', data.usuarios, setUsuariosSistema);
+      }
+      if (data.clientes) {
+        applyIfChanged('clientes', data.clientes, setClientes);
+      }
+      if (data.bienesClientes) {
+        applyIfChanged('bienesClientes', data.bienesClientes, setBienesClientes);
+      }
+      if (data.inventario) {
+        applyIfChanged('inventario', data.inventario, setInventario);
+      }
+      if (data.preciosPlatos) {
+        applyIfChanged('preciosPlatos', data.preciosPlatos, setPreciosPlatos);
+      }
+      if (data.nomina) {
+        applyIfChanged('nomina', data.nomina, setNomina);
+      }
+      if (data.asistencias) {
+        applyIfChanged('asistencias', data.asistencias, setAsistencias);
+      }
+      if (data.pagosNomina) {
+        applyIfChanged('pagosNomina', data.pagosNomina, setPagosNomina);
+      }
+      if (data.consumosDiarios) {
+        applyIfChanged('consumosDiarios', data.consumosDiarios, setConsumosDiarios);
+      }
+      if (data.registroComidas) {
+        const sig = JSON.stringify(data.registroComidas);
+        if (lastHashRef.current.registroComidas !== sig) {
+          lastHashRef.current.registroComidas = sig;
+          setRegistroComidas(
+            data.registroComidas.map((item) => ({
+              ...item,
+              foto_url: getCachedDishPhoto(item.id) || '',
+            }))
           );
         }
-      } catch {
-        // Table may not exist yet
+      }
+      if (typeof data.tasaCambio === 'number' && data.tasaCambio > 0) {
+        setTasaCambio(data.tasaCambio);
       }
     },
     [applyIfChanged]
   );
 
-  const cargarInventarioBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('productos')
-      .select('id, rubro, nombre, unidad, stock, stock_min');
-    if (!error && data) {
-      const mapped = data.map((i) => ({
-        id: i.id,
-        rubro: i.rubro,
-        producto: i.nombre,
-        unidad: i.unidad,
-        stock: parseFloat(i.stock),
-        stockMin: parseFloat(i.stock_min),
-      }));
-      applyIfChanged('productos', mapped, setInventario);
-    }
-  }, [applyIfChanged]);
+  // =========================================================================
+  // SERVER DATA LOADERS (COOKIE-AUTHENTICATED /api/data)
+  // =========================================================================
+  const syncData = useCallback(
+    async (
+      scope: 'full' | 'section',
+      section?: ActiveSection,
+      opts?: { silent?: boolean; force?: boolean; showAutoIndicator?: boolean }
+    ) => {
+      if (syncInFlightRef.current && !opts?.force) return;
+      syncInFlightRef.current = true;
+      if (opts?.showAutoIndicator) setAutoSyncing(true);
 
-  const cargarPreciosPlatosBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('precios_platos')
-      .select('nombre, precio');
-    if (!error && data && data.length > 0) {
-      const next: Record<string, number> = {};
-      data.forEach((p) => {
-        next[p.nombre] = parseFloat(p.precio);
-      });
-      applyIfChanged('precios_platos', next, setPreciosPlatos);
-    }
-  }, [applyIfChanged]);
-
-  const cargarEmpleadosBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('empleados')
-      .select('id, cedula, nombre, cargo, sueldo_mensual, banco, telefono');
-    if (!error && data) {
-      const mapped = data.map((e) => ({
-        id: e.id,
-        cedula: e.cedula,
-        nombre: e.nombre,
-        cargo: e.cargo,
-        sueldoMensual: parseFloat(e.sueldo_mensual),
-        banco: e.banco,
-        telefono: e.telefono,
-      }));
-      applyIfChanged('empleados', mapped, setNomina);
-    }
-  }, [applyIfChanged]);
-
-  const cargarAsistenciasBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('asistencias')
-      .select('id, cedula, fecha, presente')
-      .limit(5000);
-    if (!error && data) {
-      applyIfChanged('asistencias', data as AttendanceRecord[], setAsistencias);
-    }
-  }, [applyIfChanged]);
-
-  const cargarPagosNominaBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('pagos_nomina')
-      .select(
-        'id, clave_pago, cedula, mes, quincena, pagado, monto_usd, monto_bs, tasa_cambio, dias_pagados'
-      )
-      .order('id', { ascending: false });
-    if (!error && data) {
-      const next: Record<string, PayrollPayment> = {};
-      data.forEach((p) => {
-        next[p.clave_pago] = {
-          id: p.id,
-          clave_pago: p.clave_pago,
-          cedula: p.cedula,
-          mes: p.mes,
-          quincena: p.quincena,
-          pagado: p.pagado,
-          montoUSD: parseFloat(p.monto_usd || 0),
-          montoBS: parseFloat(p.monto_bs || 0),
-          tasaCambio: parseFloat(p.tasa_cambio || 0),
-          diasPagados: parseInt(p.dias_pagados || 0, 10),
-        };
-      });
-      applyIfChanged('pagos_nomina', next, setPagosNomina);
-    }
-  }, [applyIfChanged]);
-
-  const cargarComidasBD = useCallback(
-    async (opts?: { silent?: boolean; clienteFilter?: string }) => {
-      let query = db
-        .from('comidas_servidas')
-        .select('id, fecha_full, hora, tipo, nombre, cliente, cantidad, pagado')
-        .order('fecha_full', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(2000);
-
-      if (opts?.clienteFilter) {
-        query = query.eq('cliente', opts.clienteFilter);
-      }
-
-      const { data, error } = await query;
-      if (error) {
-        console.error('Error al cargar comidas_servidas:', error);
-        if (!opts?.silent) {
-          notify('Error al sincronizar el registro de comidas servidas.', 'error');
+      try {
+        const params =
+          scope === 'section' && section
+            ? `?scope=section&section=${encodeURIComponent(section)}`
+            : '?scope=full';
+        const data = await apiGet<DataPayload>(`/api/data${params}`);
+        applyServerPayload(data);
+        lastSyncTimestampRef.current = Date.now();
+        setLastSyncedAt(getCurrentTimeLabel());
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleSessionExpired();
+          return;
         }
-        return;
-      }
-      if (data) {
-        const key = `comidas_${opts?.clienteFilter || 'all'}`;
-        const signature = JSON.stringify(data);
-        if (lastHashRef.current[key] !== signature) {
-          lastHashRef.current[key] = signature;
-          setRegistroComidas(
-            data.map((item) => ({
-              ...item,
-              foto_url: getCachedDishPhoto(item.id) || '',
-              fecha_limpia: item.fecha_full
-                ? String(item.fecha_full).substring(0, 10)
-                : '',
-            }))
+        if (!opts?.silent) {
+          notify(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo sincronizar con el servidor.',
+            'error'
           );
         }
-      }
-    },
-    [notify]
-  );
-
-  const cargarConsumosBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('consumos_diarios')
-      .select('id, fecha, producto, rubro, cantidad, unidad')
-      .order('fecha', { ascending: false })
-      .limit(3000);
-    if (!error && data) {
-      const mapped = data.map((c) => ({
-        ...c,
-        fecha_limpia: c.fecha ? String(c.fecha).substring(0, 10) : '',
-      }));
-      applyIfChanged('consumos_diarios', mapped, setConsumosDiarios);
-    }
-  }, [applyIfChanged]);
-
-  const cargarDatosPorRol = useCallback(
-    async (user: CurrentUser | null, silent = false, force = false) => {
-      if (syncInFlightRef.current && !force) return;
-      syncInFlightRef.current = true;
-      try {
-        if (!user) {
-          // Login screen only needs users & clients for fast startup
-          await Promise.allSettled([cargarUsuariosBD(), cargarClientesBD()]);
-        } else if (user.role === 'cliente') {
-          await Promise.allSettled([
-            cargarComidasBD({ silent, clienteFilter: user.nombre }),
-            cargarPreciosPlatosBD(),
-            cargarBienesClientesBD(user.nombre),
-          ]);
-        } else if (user.role === 'cocina') {
-          await Promise.allSettled([
-            cargarClientesBD(),
-            cargarPreciosPlatosBD(),
-            cargarComidasBD({ silent }),
-            cargarInventarioBD(),
-            cargarConsumosBD(),
-            cargarEmpleadosBD(),
-            cargarAsistenciasBD(),
-          ]);
-        } else {
-          await Promise.allSettled([
-            cargarUsuariosBD(),
-            cargarClientesBD(),
-            cargarBienesClientesBD(),
-            cargarInventarioBD(),
-            cargarPreciosPlatosBD(),
-            cargarEmpleadosBD(),
-            cargarAsistenciasBD(),
-            cargarPagosNominaBD(),
-            cargarComidasBD({ silent }),
-            cargarConsumosBD(),
-          ]);
-        }
-        lastSyncTimestampRef.current = Date.now();
-        setLastSyncedAt(getCurrentTimeLabel());
       } finally {
         syncInFlightRef.current = false;
+        if (opts?.showAutoIndicator) setAutoSyncing(false);
       }
     },
-    [
-      cargarUsuariosBD,
-      cargarClientesBD,
-      cargarBienesClientesBD,
-      cargarInventarioBD,
-      cargarPreciosPlatosBD,
-      cargarEmpleadosBD,
-      cargarAsistenciasBD,
-      cargarPagosNominaBD,
-      cargarComidasBD,
-      cargarConsumosBD,
-    ]
+    [applyServerPayload, handleSessionExpired, notify]
   );
 
-  const sincronizarSeccionActiva = useCallback(
-    async (user: CurrentUser, section: ActiveSection) => {
-      if (syncInFlightRef.current) return;
-      syncInFlightRef.current = true;
-      setAutoSyncing(true);
-      try {
-        const tasks: Array<Promise<void>> = [];
-
-        if (user.role === 'cliente') {
-          if (section === 'secPortalClienteBienes') {
-            tasks.push(cargarBienesClientesBD(user.nombre));
-          } else {
-            tasks.push(
-              cargarComidasBD({ silent: true, clienteFilter: user.nombre }),
-              cargarPreciosPlatosBD()
-            );
-          }
-        } else {
-          switch (section) {
-            case 'secComidas':
-            case 'secDiarioCocina':
-              tasks.push(
-                cargarComidasBD({ silent: true }),
-                cargarClientesBD(),
-                cargarPreciosPlatosBD()
-              );
-              break;
-            case 'secInsumosCocina':
-              tasks.push(cargarInventarioBD(), cargarConsumosBD());
-              break;
-            case 'secNominaCocina':
-              tasks.push(cargarEmpleadosBD(), cargarAsistenciasBD());
-              break;
-            case 'secDashboardSup':
-              tasks.push(
-                cargarComidasBD({ silent: true }),
-                cargarInventarioBD(),
-                cargarConsumosBD(),
-                cargarAsistenciasBD(),
-                cargarEmpleadosBD(),
-                cargarClientesBD(),
-                cargarPreciosPlatosBD()
-              );
-              break;
-            case 'secReportesCocina':
-            case 'secPdfReportes':
-              tasks.push(
-                cargarComidasBD({ silent: true }),
-                cargarConsumosBD(),
-                cargarInventarioBD(),
-                cargarPreciosPlatosBD(),
-                cargarClientesBD()
-              );
-              break;
-            case 'secInventarioSup':
-              tasks.push(cargarInventarioBD());
-              break;
-            case 'secNominaSup':
-              tasks.push(
-                cargarEmpleadosBD(),
-                cargarAsistenciasBD(),
-                cargarPagosNominaBD()
-              );
-              break;
-            case 'secClientesSup':
-              tasks.push(cargarClientesBD());
-              break;
-            case 'secBienesSup':
-              tasks.push(cargarBienesClientesBD(), cargarClientesBD());
-              break;
-            case 'secPreciosPlatos':
-              tasks.push(cargarPreciosPlatosBD());
-              break;
-            case 'secUsuariosSup':
-              tasks.push(cargarUsuariosBD());
-              break;
-            default:
-              tasks.push(cargarComidasBD({ silent: true }));
-              break;
-          }
-        }
-
-        await Promise.allSettled(tasks);
-        lastSyncTimestampRef.current = Date.now();
-        setLastSyncedAt(getCurrentTimeLabel());
-      } finally {
-        syncInFlightRef.current = false;
-        setAutoSyncing(false);
-      }
-    },
-    [
-      cargarUsuariosBD,
-      cargarClientesBD,
-      cargarBienesClientesBD,
-      cargarInventarioBD,
-      cargarPreciosPlatosBD,
-      cargarEmpleadosBD,
-      cargarAsistenciasBD,
-      cargarPagosNominaBD,
-      cargarComidasBD,
-      cargarConsumosBD,
-    ]
-  );
-
-  // Initial load & reload on login/role change
+  // Check active HttpOnly session on startup
   useEffect(() => {
     let active = true;
-    cargarDatosPorRol(currentUser, false, true).finally(() => {
-      if (active) setLoadingInitial(false);
-    });
+    // Remove legacy insecure sessionStorage/localStorage keys if present
+    try {
+      sessionStorage.removeItem('sh_current_user');
+      localStorage.removeItem('sh_tasa_cambio');
+    } catch {
+      // ignore
+    }
+
+    (async () => {
+      try {
+        const res = await apiGet<{ user: CurrentUser | null; clients: Client[] }>(
+          '/api/auth'
+        );
+        if (!active) return;
+        setClientes(res.clients || []);
+        if (res.user) {
+          setCurrentUser(res.user);
+          setActiveSection(defaultSectionForRole(res.user.role));
+        }
+      } catch (err) {
+        if (!active) return;
+        notify(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar con el servidor.',
+          'error'
+        );
+      } finally {
+        if (active) setLoadingInitial(false);
+      }
+    })();
+
     return () => {
       active = false;
     };
-  }, [currentUser, cargarDatosPorRol]);
+  }, [notify]);
 
-  // Automatic 30-second database polling (pauses when tab is hidden)
+  // Load role-scoped data once authenticated
+  useEffect(() => {
+    if (!currentUser) return;
+    void syncData('full', undefined, { force: true });
+  }, [currentUser, syncData]);
+
+  // Automatic 30-second background sync (pauses when tab is hidden)
   useEffect(() => {
     if (!currentUser) return;
 
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void sincronizarSeccionActiva(currentUser, activeSection);
+        void syncData('section', activeSection, {
+          silent: true,
+          showAutoIndicator: true,
+        });
       }
     }, AUTO_SYNC_INTERVAL_MS);
 
@@ -534,7 +349,10 @@ export default function App() {
         document.visibilityState === 'visible' &&
         Date.now() - lastSyncTimestampRef.current >= AUTO_SYNC_INTERVAL_MS
       ) {
-        void sincronizarSeccionActiva(currentUser, activeSection);
+        void syncData('section', activeSection, {
+          silent: true,
+          showAutoIndicator: true,
+        });
       }
     };
 
@@ -543,58 +361,108 @@ export default function App() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [currentUser, activeSection, sincronizarSeccionActiva]);
+  }, [currentUser, activeSection, syncData]);
+
+  const handleSelectSection = useCallback(
+    (section: ActiveSection) => {
+      if (!currentUser) return;
+      if (!ROLE_ALLOWED_SECTIONS[currentUser.role].includes(section)) {
+        notify('No tiene permisos para acceder a esta sección.', 'error');
+        return;
+      }
+      setActiveSection(section);
+    },
+    [currentUser, notify]
+  );
 
   const handleRefresh = async () => {
+    if (!currentUser) return;
     setRefreshing(true);
-    await cargarDatosPorRol(currentUser, false, true);
+    await syncData('full', undefined, { force: true });
     setRefreshing(false);
     notify('Datos sincronizados con el servidor.', 'info');
   };
 
-  // =========================================================================
-  // AUTH HANDLERS
-  // =========================================================================
-  const handleLoginInternal = (username: string, password: string) => {
-    const found = usuariosSistema.find(
-      (u) => u.usuario === username && u.password === password
-    );
-    if (!found) {
-      notify('Usuario o contraseña incorrectos.', 'error');
-      return;
-    }
+  // Helper to run server-validated mutations
+  const runAction = useCallback(
+    async <T = { ok: boolean }>(
+      action: string,
+      payload: Record<string, unknown>
+    ): Promise<T | null> => {
+      try {
+        return await apiPost<T>('/api/actions', { action, payload });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleSessionExpired();
+          return null;
+        }
+        notify(
+          err instanceof Error ? err.message : 'Error al ejecutar la operación.',
+          'error'
+        );
+        return null;
+      }
+    },
+    [handleSessionExpired, notify]
+  );
 
-    const userObj: CurrentUser = {
-      nombre:
-        found.rol === 'supervisor' ? 'Supervisor General' : 'Jefa de Cocina',
-      role: found.rol,
-    };
-    setCurrentUser(userObj);
-    sessionStorage.setItem('sh_current_user', JSON.stringify(userObj));
-    setActiveSection(
-      found.rol === 'cocina' ? 'secComidas' : 'secDashboardSup'
-    );
+  // =========================================================================
+  // AUTH HANDLERS (SERVER-SIDE VERIFIED + HTTPONLY COOKIE)
+  // =========================================================================
+  const handleLoginInternal = async (username: string, password: string) => {
+    try {
+      const res = await apiPost<{ user: CurrentUser }>('/api/auth', {
+        action: 'login_internal',
+        usuario: username,
+        password,
+      });
+      clearPrivateState();
+      setCurrentUser(res.user);
+      setActiveSection(defaultSectionForRole(res.user.role));
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Usuario o contraseña incorrectos.',
+        'error'
+      );
+    }
   };
 
-  const handleLoginClient = (clientName: string, accessKey: string) => {
-    const found = clientes.find((c) => c.nombre === clientName);
-    if (found && found.clave_portal === accessKey) {
-      const userObj: CurrentUser = {
-        nombre: found.nombre,
-        role: 'cliente',
-      };
-      setCurrentUser(userObj);
-      sessionStorage.setItem('sh_current_user', JSON.stringify(userObj));
+  const handleLoginClient = async (clientName: string, accessKey: string) => {
+    try {
+      const res = await apiPost<{ user: CurrentUser }>('/api/auth', {
+        action: 'login_client',
+        cliente: clientName,
+        clave: accessKey,
+      });
+      clearPrivateState();
+      setCurrentUser(res.user);
       setActiveSection('secPortalClienteDeuda');
-    } else {
-      notify('Clave de acceso incorrecta para este cliente.', 'error');
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Clave de acceso incorrecta para este cliente.',
+        'error'
+      );
     }
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('sh_current_user');
-    lastHashRef.current = {};
+  const handleLogout = async () => {
+    try {
+      await apiPost('/api/auth', { action: 'logout' });
+    } catch {
+      // ignore logout network error
+    }
+    clearPrivateState();
     setCurrentUser(null);
+    try {
+      const res = await apiGet<{ clients: Client[] }>('/api/auth');
+      setClientes(res.clients || []);
+    } catch {
+      // ignore
+    }
   };
 
   // =========================================================================
@@ -609,19 +477,13 @@ export default function App() {
     cantidad: number;
     foto_url: string;
   }): Promise<boolean> => {
-    const { error } = await db
-      .from('comidas_servidas')
-      .insert([{ ...payload, pagado: false }]);
-
-    if (error) {
-      notify(`Error al guardar plato: ${error.message}`, 'error');
-      return false;
-    }
+    const res = await runAction('save_dish', payload);
+    if (!res) return false;
     notify(
       `Plato registrado correctamente para el ${payload.fecha_full}.`,
       'success'
     );
-    await cargarComidasBD();
+    await syncData('section', 'secComidas', { force: true, silent: true });
     return true;
   };
 
@@ -629,39 +491,16 @@ export default function App() {
     item: InventoryItem,
     cantidad: number
   ): Promise<boolean> => {
-    const nuevoStock = Number((item.stock - cantidad).toFixed(3));
-    const fechaHoy = getTodayISO();
-
-    const { error: errUpd } = await db
-      .from('productos')
-      .update({ stock: nuevoStock })
-      .eq('id', item.id);
-
-    if (errUpd) {
-      notify(`Error al actualizar inventario: ${errUpd.message}`, 'error');
-      return false;
-    }
-
-    const { error: errIns } = await db.from('consumos_diarios').insert([
-      {
-        fecha: fechaHoy,
-        producto: item.producto,
-        rubro: item.rubro,
-        cantidad,
-        unidad: item.unidad || 'Unid',
-      },
-    ]);
-
-    if (errIns) {
-      notify(`Error al registrar consumo: ${errIns.message}`, 'error');
-      return false;
-    }
-
+    const res = await runAction('deduct_supply', {
+      productId: item.id,
+      cantidad,
+    });
+    if (!res) return false;
     notify(
       `Descontadas ${cantidad} ${item.unidad || 'unidades'} de ${item.producto}.`,
       'success'
     );
-    await Promise.all([cargarInventarioBD(), cargarConsumosBD()]);
+    await syncData('section', 'secInsumosCocina', { force: true, silent: true });
     return true;
   };
 
@@ -673,13 +512,10 @@ export default function App() {
     password: string;
     rol: 'cocina' | 'supervisor';
   }): Promise<boolean> => {
-    const { error } = await db.from('usuarios').insert([payload]);
-    if (error) {
-      notify(`Error al crear usuario: ${error.message}`, 'error');
-      return false;
-    }
-    notify('Usuario creado exitosamente.', 'success');
-    await cargarUsuariosBD();
+    const res = await runAction('create_user', payload);
+    if (!res) return false;
+    notify('Usuario creado con contraseña cifrada exitosamente.', 'success');
+    await syncData('section', 'secUsuariosSup', { force: true, silent: true });
     return true;
   };
 
@@ -690,12 +526,13 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db.from('usuarios').delete().eq('id', id);
-        if (!error) {
+        const res = await runAction('delete_user', { id });
+        if (res) {
           notify('Usuario eliminado.', 'success');
-          await cargarUsuariosBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secUsuariosSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -705,16 +542,10 @@ export default function App() {
     nombre: string,
     clave_portal: string
   ): Promise<boolean> => {
-    const { error } = await db
-      .from('clientes')
-      .upsert([{ nombre, clave_portal }], { onConflict: 'nombre' });
-
-    if (error) {
-      notify(`Error al guardar cliente: ${error.message}`, 'error');
-      return false;
-    }
-    notify('Cliente y clave de portal guardados exitosamente.', 'success');
-    await cargarClientesBD();
+    const res = await runAction('save_client', { nombre, clave_portal });
+    if (!res) return false;
+    notify('Cliente y clave cifrada de portal guardados exitosamente.', 'success');
+    await syncData('section', 'secClientesSup', { force: true, silent: true });
     return true;
   };
 
@@ -725,12 +556,13 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db.from('clientes').delete().eq('id', id);
-        if (!error) {
+        const res = await runAction('delete_client', { id });
+        if (res) {
           notify('Cliente eliminado.', 'success');
-          await cargarClientesBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secClientesSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -745,13 +577,10 @@ export default function App() {
     observacion: string;
     fecha_asignacion: string;
   }): Promise<boolean> => {
-    const { error } = await db.from('bienes_clientes').insert([payload]);
-    if (error) {
-      notify(`Error al guardar bien: ${error.message}`, 'error');
-      return false;
-    }
+    const res = await runAction('save_asset', payload);
+    if (!res) return false;
     notify('Bien asignado al cliente correctamente.', 'success');
-    await cargarBienesClientesBD();
+    await syncData('section', 'secBienesSup', { force: true, silent: true });
     return true;
   };
 
@@ -762,15 +591,13 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db
-          .from('bienes_clientes')
-          .delete()
-          .eq('id', id);
-        if (!error) {
+        const res = await runAction('delete_asset', { id });
+        if (res) {
           notify('Bien eliminado del registro.', 'success');
-          await cargarBienesClientesBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secBienesSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -783,47 +610,22 @@ export default function App() {
     stock: number;
     stockMin: number;
   }): Promise<boolean> => {
-    const exist = inventario.find(
-      (i) =>
-        i.producto.toLowerCase() === payload.producto.toLowerCase() &&
-        i.rubro === payload.rubro
-    );
-
-    if (exist) {
-      const nuevoStock = Number((exist.stock + payload.stock).toFixed(3));
-      const { error } = await db
-        .from('productos')
-        .update({
-          stock: nuevoStock,
-          stock_min: payload.stockMin,
-          unidad: payload.unidad,
-        })
-        .eq('id', exist.id);
-
-      if (error) {
-        notify(`Error al actualizar stock: ${error.message}`, 'error');
-        return false;
-      }
-      notify(`Stock actualizado a ${nuevoStock} ${payload.unidad}.`, 'success');
+    const res = await runAction<{
+      ok: boolean;
+      updated?: boolean;
+      nuevoStock?: number;
+      unidad?: string;
+    }>('upsert_product', payload);
+    if (!res) return false;
+    if (res.updated) {
+      notify(
+        `Stock actualizado a ${res.nuevoStock} ${res.unidad || payload.unidad}.`,
+        'success'
+      );
     } else {
-      const { error } = await db.from('productos').insert([
-        {
-          rubro: payload.rubro,
-          nombre: payload.producto,
-          unidad: payload.unidad,
-          stock: payload.stock,
-          stock_min: payload.stockMin,
-        },
-      ]);
-
-      if (error) {
-        notify(`Error al registrar producto: ${error.message}`, 'error');
-        return false;
-      }
       notify(`Producto "${payload.producto}" guardado.`, 'success');
     }
-
-    await cargarInventarioBD();
+    await syncData('section', 'secInventarioSup', { force: true, silent: true });
     return true;
   };
 
@@ -845,18 +647,18 @@ export default function App() {
       return;
     }
 
-    const { error } = await db.from('productos').insert(items);
-    if (error) {
-      notify(`Error al importar Excel: ${error.message}`, 'error');
-      return;
-    }
+    const res = await runAction<{ ok: boolean; count: number }>(
+      'bulk_import_products',
+      { items }
+    );
+    if (!res) return;
     notify(
-      `Se cargaron ${items.length} productos${
+      `Se cargaron ${res.count} productos${
         skipped > 0 ? ` (${skipped} filas omitidas)` : ''
       }.`,
       'success'
     );
-    await cargarInventarioBD();
+    await syncData('section', 'secInventarioSup', { force: true, silent: true });
   };
 
   const handleDeleteProduct = (id: number, nombre: string) => {
@@ -866,12 +668,13 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db.from('productos').delete().eq('id', id);
-        if (!error) {
+        const res = await runAction('delete_product', { id });
+        if (res) {
           notify('Producto eliminado.', 'success');
-          await cargarInventarioBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secInventarioSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -881,16 +684,10 @@ export default function App() {
     nombre: string,
     precio: number
   ): Promise<boolean> => {
-    const { error } = await db
-      .from('precios_platos')
-      .upsert([{ nombre, precio }], { onConflict: 'nombre' });
-
-    if (error) {
-      notify(`Error al guardar plato: ${error.message}`, 'error');
-      return false;
-    }
+    const res = await runAction('create_dish_type', { nombre, precio });
+    if (!res) return false;
     notify(`Tipo de plato "${nombre}" guardado.`, 'success');
-    await cargarPreciosPlatosBD();
+    await syncData('section', 'secPreciosPlatos', { force: true, silent: true });
     return true;
   };
 
@@ -898,15 +695,8 @@ export default function App() {
     nombre: string,
     precio: number
   ): Promise<boolean> => {
-    const { error } = await db
-      .from('precios_platos')
-      .update({ precio })
-      .eq('nombre', nombre);
-
-    if (error) {
-      notify(`Error al actualizar precio: ${error.message}`, 'error');
-      return false;
-    }
+    const res = await runAction('update_price', { nombre, precio });
+    if (!res) return false;
     setPreciosPlatos((prev) => ({ ...prev, [nombre]: precio }));
     notify(`Precio de "${nombre}" actualizado.`, 'success');
     return true;
@@ -919,38 +709,32 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db
-          .from('precios_platos')
-          .delete()
-          .eq('nombre', nombre);
-        if (!error) {
-          setPreciosPlatos((prev) => {
-            const copy = { ...prev };
-            delete copy[nombre];
-            return copy;
-          });
+        const res = await runAction('delete_dish_type', { nombre });
+        if (res) {
           notify(`Categoría "${nombre}" eliminada.`, 'success');
-          await cargarPreciosPlatosBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secPreciosPlatos', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
   };
 
   const handleTogglePagoComida = async (dish: ServedDish) => {
-    const { error } = await db
-      .from('comidas_servidas')
-      .update({ pagado: !dish.pagado })
-      .eq('id', dish.id);
-    if (!error) {
-      await cargarComidasBD();
+    const res = await runAction<{ ok: boolean; pagado: boolean }>(
+      'toggle_pago_comida',
+      { id: dish.id }
+    );
+    if (res) {
+      await syncData('section', 'secReportesCocina', {
+        force: true,
+        silent: true,
+      });
       notify(
-        `Registro marcado como ${!dish.pagado ? 'Pagado' : 'Pendiente'}.`,
+        `Registro marcado como ${res.pagado ? 'Pagado' : 'Pendiente'}.`,
         'success'
       );
-    } else {
-      notify(`Error al actualizar estatus: ${error.message}`, 'error');
     }
   };
 
@@ -964,16 +748,10 @@ export default function App() {
       cantidad: number;
     }
   ): Promise<boolean> => {
-    const { error } = await db
-      .from('comidas_servidas')
-      .update(payload)
-      .eq('id', id);
-    if (error) {
-      notify(`Error al actualizar plato: ${error.message}`, 'error');
-      return false;
-    }
+    const res = await runAction('update_comida', { id, ...payload });
+    if (!res) return false;
     notify('Registro de plato actualizado correctamente.', 'success');
-    await cargarComidasBD();
+    await syncData('section', 'secReportesCocina', { force: true, silent: true });
     return true;
   };
 
@@ -984,15 +762,13 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db
-          .from('comidas_servidas')
-          .delete()
-          .eq('id', dish.id);
-        if (!error) {
+        const res = await runAction('delete_comida', { id: dish.id });
+        if (res) {
           notify('Registro eliminado.', 'success');
-          await cargarComidasBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secReportesCocina', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -1004,71 +780,18 @@ export default function App() {
     nuevoProdObj: InventoryItem,
     nuevaCant: number
   ): Promise<boolean> => {
-    const prodAntiguoObj = inventario.find(
-      (i) =>
-        i.producto.toLowerCase() === gastoAntiguo.producto.toLowerCase() &&
-        i.rubro === gastoAntiguo.rubro
-    );
-
-    if (prodAntiguoObj && prodAntiguoObj.id === nuevoProdObj.id) {
-      const stockDisponible =
-        nuevoProdObj.stock + Number(gastoAntiguo.cantidad);
-      if (nuevaCant > stockDisponible) {
-        notify(
-          'La cantidad gastada supera el stock disponible en inventario.',
-          'error'
-        );
-        return false;
-      }
-      const stockFinal = Number((stockDisponible - nuevaCant).toFixed(3));
-      await db
-        .from('productos')
-        .update({ stock: stockFinal })
-        .eq('id', nuevoProdObj.id);
-    } else {
-      if (nuevaCant > nuevoProdObj.stock) {
-        notify(
-          'La cantidad gastada supera el stock disponible en inventario.',
-          'error'
-        );
-        return false;
-      }
-      if (prodAntiguoObj) {
-        const stockDevuelto = Number(
-          (prodAntiguoObj.stock + Number(gastoAntiguo.cantidad)).toFixed(3)
-        );
-        await db
-          .from('productos')
-          .update({ stock: stockDevuelto })
-          .eq('id', prodAntiguoObj.id);
-      }
-      const stockFinal = Number((nuevoProdObj.stock - nuevaCant).toFixed(3));
-      await db
-        .from('productos')
-        .update({ stock: stockFinal })
-        .eq('id', nuevoProdObj.id);
-    }
-
-    const { error } = await db
-      .from('consumos_diarios')
-      .update({
-        rubro: nuevoRubro,
-        producto: nuevoProdObj.producto,
-        cantidad: nuevaCant,
-        unidad: nuevoProdObj.unidad || 'Unid',
-      })
-      .eq('id', gastoAntiguo.id);
-
-    if (error) {
-      notify(`Error al actualizar el gasto: ${error.message}`, 'error');
-      return false;
-    }
-
+    const res = await runAction('update_gasto', {
+      gastoId: gastoAntiguo.id,
+      nuevoRubro,
+      nuevoProdId: nuevoProdObj.id,
+      nuevaCant,
+    });
+    if (!res) return false;
     notify(
-      'Gasto de insumo actualizado y stock recalculado correctamente.',
+      'Gasto de insumo actualizado y stock recalculado en el servidor.',
       'success'
     );
-    await Promise.all([cargarInventarioBD(), cargarConsumosBD()]);
+    await syncData('section', 'secReportesCocina', { force: true, silent: true });
     return true;
   };
 
@@ -1081,76 +804,45 @@ export default function App() {
       confirmLabel: 'Eliminar y Devolver',
       variant: 'danger',
       action: async () => {
-        const prodInv = inventario.find(
-          (i) =>
-            i.producto.toLowerCase() === gasto.producto.toLowerCase() &&
-            i.rubro === gasto.rubro
-        );
-        if (prodInv) {
-          const nuevoStock = Number(
-            (prodInv.stock + Number(gasto.cantidad)).toFixed(3)
-          );
-          await db
-            .from('productos')
-            .update({ stock: nuevoStock })
-            .eq('id', prodInv.id);
-        }
-
-        const { error } = await db
-          .from('consumos_diarios')
-          .delete()
-          .eq('id', gasto.id);
-
-        if (!error) {
+        const res = await runAction('delete_gasto', { gastoId: gasto.id });
+        if (res) {
           notify('Gasto eliminado y stock restaurado.', 'success');
-          await Promise.all([cargarInventarioBD(), cargarConsumosBD()]);
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secReportesCocina', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
   };
 
   // =========================================================================
-  // PAYROLL & ATTENDANCE MUTATIONS
+  // PAYROLL & ATTENDANCE MUTATIONS (SERVER-VERIFIED)
   // =========================================================================
-  const handleUpdateTasa = (newTasa: number) => {
-    setTasaCambio(newTasa);
-    try {
-      localStorage.setItem('sh_tasa_cambio', String(newTasa));
-    } catch {
-      // ignore
+  const handleUpdateTasa = async (newTasa: number) => {
+    const res = await runAction<{ ok: boolean; tasa: number }>('update_tasa', {
+      tasa: newTasa,
+    });
+    if (res) {
+      setTasaCambio(res.tasa);
+      notify(
+        `Tasa de cambio guardada en el servidor: ${res.tasa.toFixed(2)} Bs/$.`,
+        'success'
+      );
     }
-    notify(`Tasa de cambio actualizada a ${newTasa.toFixed(2)} Bs/$.`, 'success');
   };
 
   const handleSaveEmployee = async (
     payload: Omit<Employee, 'id'>,
     editId: number | null
   ): Promise<boolean> => {
-    const dbRow = {
-      cedula: payload.cedula,
-      nombre: payload.nombre,
-      cargo: payload.cargo,
-      sueldo_mensual: payload.sueldoMensual,
-      banco: payload.banco,
-      telefono: payload.telefono,
-    };
-
-    const { error } = editId
-      ? await db.from('empleados').update(dbRow).eq('id', editId)
-      : await db.from('empleados').insert([dbRow]);
-
-    if (error) {
-      notify(`Error al guardar empleado: ${error.message}`, 'error');
-      return false;
-    }
-
+    const res = await runAction('save_employee', { ...payload, editId });
+    if (!res) return false;
     notify(
       editId ? 'Empleado actualizado.' : 'Empleado registrado correctamente.',
       'success'
     );
-    await cargarEmpleadosBD();
+    await syncData('section', 'secNominaSup', { force: true, silent: true });
     return true;
   };
 
@@ -1161,33 +853,26 @@ export default function App() {
       confirmLabel: 'Eliminar',
       variant: 'danger',
       action: async () => {
-        const { error } = await db.from('empleados').delete().eq('id', emp.id);
-        if (!error) {
+        const res = await runAction('delete_employee', { id: emp.id });
+        if (res) {
           notify('Trabajador eliminado.', 'success');
-          await cargarEmpleadosBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secNominaSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
   };
 
   const handleToggleAttendance = async (fecha: string, cedula: string) => {
-    const reg = asistencias.find(
-      (a) => a.fecha === fecha && a.cedula === cedula
-    );
-    const nuevoEstado = reg ? !reg.presente : true;
-
-    const { error } = await db
-      .from('asistencias')
-      .upsert([{ cedula, fecha, presente: nuevoEstado }], {
-        onConflict: 'cedula,fecha',
-      });
-
-    if (!error) {
-      await cargarAsistenciasBD();
-    } else {
-      notify(`Error al actualizar asistencia: ${error.message}`, 'error');
+    const res = await runAction('toggle_attendance', { fecha, cedula });
+    if (res) {
+      await syncData(
+        'section',
+        currentUser?.role === 'cocina' ? 'secNominaCocina' : 'secNominaSup',
+        { force: true, silent: true }
+      );
     }
   };
 
@@ -1218,37 +903,26 @@ export default function App() {
       title: `Confirmar pago a ${payload.nombreEmpleado}`,
       description: `Periodo: ${etiquetaQuincena} (${payload.mes})\nDías trabajados: ${
         payload.diasPagados
-      }\nMonto: ${formatUSD(payload.montoUSD)} / ${formatBs(
+      }\nMonto estimado: ${formatUSD(payload.montoUSD)} / ${formatBs(
         payload.montoBS
-      )}\nTasa aplicada: ${tasaCambio.toFixed(
+      )}\nTasa activa: ${tasaCambio.toFixed(
         2
-      )} Bs/$\n\nLa cuenta pendiente de este corte quedará guardada y se reiniciará a 0.`,
+      )} Bs/$\n\nEl servidor verificará y calculará el monto definitivo al confirmar.`,
       confirmLabel: 'Confirmar Pago',
       variant: 'primary',
       action: async () => {
-        const { error } = await db.from('pagos_nomina').upsert(
-          [
-            {
-              clave_pago: payload.clavePago,
-              cedula: payload.cedula,
-              mes: payload.mes,
-              quincena: payload.quincena,
-              dias_pagados: payload.diasPagados,
-              monto_usd: payload.montoUSD,
-              monto_bs: payload.montoBS,
-              tasa_cambio: tasaCambio,
-              pagado: true,
-              fecha_pago: getTodayISO(),
-            },
-          ],
-          { onConflict: 'clave_pago' }
-        );
-
-        if (!error) {
-          notify('Pago quincenal registrado en historial.', 'success');
-          await cargarPagosNominaBD();
-        } else {
-          notify(`Error al registrar pago: ${error.message}`, 'error');
+        // Only send identifiers; server recalculates days, USD, and Bs from DB truth
+        const res = await runAction('pay_period', {
+          cedula: payload.cedula,
+          mes: payload.mes,
+          quincena: payload.quincena,
+        });
+        if (res) {
+          notify('Pago quincenal verificado y registrado en historial.', 'success');
+          await syncData('section', 'secNominaSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
@@ -1262,22 +936,20 @@ export default function App() {
       confirmLabel: 'Anular Pago',
       variant: 'danger',
       action: async () => {
-        const { error } = await db
-          .from('pagos_nomina')
-          .delete()
-          .eq('clave_pago', clavePago);
-        if (!error) {
+        const res = await runAction('revert_payment', { clavePago });
+        if (res) {
           notify('Registro de pago anulado.', 'info');
-          await cargarPagosNominaBD();
-        } else {
-          notify(`Error: ${error.message}`, 'error');
+          await syncData('section', 'secNominaSup', {
+            force: true,
+            silent: true,
+          });
         }
       },
     });
   };
 
   // =========================================================================
-  // RENDER
+  // RENDER (ROLE-GUARDED VIEWS)
   // =========================================================================
   return (
     <>
@@ -1292,7 +964,7 @@ export default function App() {
         <AppShell
           currentUser={currentUser}
           activeSection={activeSection}
-          onSelectSection={setActiveSection}
+          onSelectSection={handleSelectSection}
           onLogout={handleLogout}
           onRefresh={handleRefresh}
           refreshing={refreshing}
@@ -1300,7 +972,7 @@ export default function App() {
           lastSyncedAt={lastSyncedAt}
         >
           {/* Kitchen Sections */}
-          {activeSection === 'secComidas' && (
+          {currentUser.role === 'cocina' && activeSection === 'secComidas' && (
             <ComidasSection
               clients={clientes}
               preciosPlatos={preciosPlatos}
@@ -1311,151 +983,165 @@ export default function App() {
             />
           )}
 
-          {activeSection === 'secInsumosCocina' && (
-            <InsumosSection
-              inventario={inventario}
-              consumosDiarios={consumosDiarios}
-              onDeductSupply={handleDeductSupply}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'cocina' &&
+            activeSection === 'secInsumosCocina' && (
+              <InsumosSection
+                inventario={inventario}
+                consumosDiarios={consumosDiarios}
+                onDeductSupply={handleDeductSupply}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secDiarioCocina' && (
-            <DiarioVisualSection
-              registroComidas={registroComidas}
-              onPreviewPhoto={setPreviewImageUrl}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'cocina' &&
+            activeSection === 'secDiarioCocina' && (
+              <DiarioVisualSection
+                registroComidas={registroComidas}
+                onPreviewPhoto={setPreviewImageUrl}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secNominaCocina' && (
-            <AsistenciaCocinaSection
-              nomina={nomina}
-              asistencias={asistencias}
-              onToggleAttendance={handleToggleAttendance}
-            />
-          )}
+          {currentUser.role === 'cocina' &&
+            activeSection === 'secNominaCocina' && (
+              <AsistenciaCocinaSection
+                nomina={nomina}
+                asistencias={asistencias}
+                onToggleAttendance={handleToggleAttendance}
+              />
+            )}
 
           {/* Supervisor Sections */}
-          {activeSection === 'secDashboardSup' && (
-            <DashboardSection
-              registroComidas={registroComidas}
-              inventario={inventario}
-              preciosPlatos={preciosPlatos}
-              clientes={clientes}
-              nomina={nomina}
-              asistencias={asistencias}
-              consumosDiarios={consumosDiarios}
-              tasaCambio={tasaCambio}
-              onNavigate={setActiveSection}
-              onPreviewPhoto={setPreviewImageUrl}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secDashboardSup' && (
+              <DashboardSection
+                registroComidas={registroComidas}
+                inventario={inventario}
+                preciosPlatos={preciosPlatos}
+                clientes={clientes}
+                nomina={nomina}
+                asistencias={asistencias}
+                consumosDiarios={consumosDiarios}
+                tasaCambio={tasaCambio}
+                onNavigate={handleSelectSection}
+                onPreviewPhoto={setPreviewImageUrl}
+              />
+            )}
 
-          {activeSection === 'secUsuariosSup' && (
-            <UsuariosSection
-              usuarios={usuariosSistema}
-              onCreateUser={handleCreateUser}
-              onDeleteUser={handleDeleteUser}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secUsuariosSup' && (
+              <UsuariosSection
+                usuarios={usuariosSistema}
+                onCreateUser={handleCreateUser}
+                onDeleteUser={handleDeleteUser}
+              />
+            )}
 
-          {activeSection === 'secClientesSup' && (
-            <ClientesSection
-              clients={clientes}
-              onSaveClient={handleSaveClient}
-              onDeleteClient={handleDeleteClient}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secClientesSup' && (
+              <ClientesSection
+                clients={clientes}
+                onSaveClient={handleSaveClient}
+                onDeleteClient={handleDeleteClient}
+              />
+            )}
 
-          {activeSection === 'secBienesSup' && (
-            <BienesSection
-              clients={clientes}
-              bienesClientes={bienesClientes}
-              onSaveAsset={handleSaveAsset}
-              onDeleteAsset={handleDeleteAsset}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secBienesSup' && (
+              <BienesSection
+                clients={clientes}
+                bienesClientes={bienesClientes}
+                onSaveAsset={handleSaveAsset}
+                onDeleteAsset={handleDeleteAsset}
+              />
+            )}
 
-          {activeSection === 'secInventarioSup' && (
-            <InventarioSection
-              inventario={inventario}
-              onAddOrUpdateProduct={handleAddOrUpdateProduct}
-              onBulkImportExcel={handleBulkImportExcel}
-              onDeleteProduct={handleDeleteProduct}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secInventarioSup' && (
+              <InventarioSection
+                inventario={inventario}
+                onAddOrUpdateProduct={handleAddOrUpdateProduct}
+                onBulkImportExcel={handleBulkImportExcel}
+                onDeleteProduct={handleDeleteProduct}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secPreciosPlatos' && (
-            <PreciosSection
-              preciosPlatos={preciosPlatos}
-              onCreateDishType={handleCreateDishType}
-              onUpdatePrice={handleUpdatePrice}
-              onDeleteDishType={handleDeleteDishType}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secPreciosPlatos' && (
+              <PreciosSection
+                preciosPlatos={preciosPlatos}
+                onCreateDishType={handleCreateDishType}
+                onUpdatePrice={handleUpdatePrice}
+                onDeleteDishType={handleDeleteDishType}
+              />
+            )}
 
-          {activeSection === 'secReportesCocina' && (
-            <ReportesCocinaSection
-              clients={clientes}
-              preciosPlatos={preciosPlatos}
-              registroComidas={registroComidas}
-              consumosDiarios={consumosDiarios}
-              inventario={inventario}
-              onTogglePagoComida={handleTogglePagoComida}
-              onUpdateComida={handleUpdateComida}
-              onDeleteComida={handleDeleteComida}
-              onUpdateGasto={handleUpdateGasto}
-              onDeleteGasto={handleDeleteGasto}
-              onPreviewPhoto={setPreviewImageUrl}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secReportesCocina' && (
+              <ReportesCocinaSection
+                clients={clientes}
+                preciosPlatos={preciosPlatos}
+                registroComidas={registroComidas}
+                consumosDiarios={consumosDiarios}
+                inventario={inventario}
+                onTogglePagoComida={handleTogglePagoComida}
+                onUpdateComida={handleUpdateComida}
+                onDeleteComida={handleDeleteComida}
+                onUpdateGasto={handleUpdateGasto}
+                onDeleteGasto={handleDeleteGasto}
+                onPreviewPhoto={setPreviewImageUrl}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secPdfReportes' && (
-            <PdfReportesSection
-              clients={clientes}
-              preciosPlatos={preciosPlatos}
-              registroComidas={registroComidas}
-              consumosDiarios={consumosDiarios}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secPdfReportes' && (
+              <PdfReportesSection
+                clients={clientes}
+                preciosPlatos={preciosPlatos}
+                registroComidas={registroComidas}
+                consumosDiarios={consumosDiarios}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secNominaSup' && (
-            <NominaSection
-              tasaCambio={tasaCambio}
-              onUpdateTasa={handleUpdateTasa}
-              nomina={nomina}
-              asistencias={asistencias}
-              pagosNomina={pagosNomina}
-              onSaveEmployee={handleSaveEmployee}
-              onDeleteEmployee={handleDeleteEmployee}
-              onToggleAttendance={handleToggleAttendance}
-              onPayPeriod={handlePayPeriod}
-              onRevertPayment={handleRevertPayment}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secNominaSup' && (
+              <NominaSection
+                tasaCambio={tasaCambio}
+                onUpdateTasa={handleUpdateTasa}
+                nomina={nomina}
+                asistencias={asistencias}
+                pagosNomina={pagosNomina}
+                onSaveEmployee={handleSaveEmployee}
+                onDeleteEmployee={handleDeleteEmployee}
+                onToggleAttendance={handleToggleAttendance}
+                onPayPeriod={handlePayPeriod}
+                onRevertPayment={handleRevertPayment}
+                onNotify={notify}
+              />
+            )}
 
           {/* Client Portal Sections */}
-          {activeSection === 'secPortalClienteDeuda' && (
-            <PortalDeudaSection
-              clienteNombre={currentUser.nombre}
-              registroComidas={registroComidas}
-              preciosPlatos={preciosPlatos}
-              onPreviewPhoto={setPreviewImageUrl}
-              onNotify={notify}
-            />
-          )}
+          {currentUser.role === 'cliente' &&
+            activeSection === 'secPortalClienteDeuda' && (
+              <PortalDeudaSection
+                clienteNombre={currentUser.nombre}
+                registroComidas={registroComidas}
+                preciosPlatos={preciosPlatos}
+                onPreviewPhoto={setPreviewImageUrl}
+                onNotify={notify}
+              />
+            )}
 
-          {activeSection === 'secPortalClienteBienes' && (
-            <PortalBienesSection
-              clienteNombre={currentUser.nombre}
-              bienesClientes={bienesClientes}
-            />
-          )}
+          {currentUser.role === 'cliente' &&
+            activeSection === 'secPortalClienteBienes' && (
+              <PortalBienesSection
+                clienteNombre={currentUser.nombre}
+                bienesClientes={bienesClientes}
+              />
+            )}
         </AppShell>
       )}
 

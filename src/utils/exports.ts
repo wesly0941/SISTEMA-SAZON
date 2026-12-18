@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/browser';
+import writeXlsxFile from 'write-excel-file/browser';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 import { loadDishPhotos } from '../lib/dishPhotos';
@@ -11,16 +12,31 @@ import {
   ServedDish,
 } from '../types';
 
-export function descargarModeloExcel(): void {
-  const data = [
+const MAX_EXCEL_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_EXCEL_ROWS = 1000;
+
+function safeExcelText(val: string | number): string | number {
+  if (typeof val === 'number') return val;
+  const str = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function sanitizeRowsForExcel(rows: (string | number)[][]): (string | number)[][] {
+  return rows.map((row) => row.map((cell) => safeExcelText(cell)));
+}
+
+export async function descargarModeloExcel(): Promise<void> {
+  const data: (string | number)[][] = [
     ['Rubro', 'Producto', 'Unidad', 'Stock Actual', 'Stock Minimo'],
     ['Proteínas', 'Bisteck', 'Kg', 15, 5],
     ['Condimentos y Especias', 'Ajo en Polvo', 'Gramos', 500, 100],
   ];
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Modelo_Inventario');
-  XLSX.writeFile(wb, 'Modelo_Inventario_Sazon_Helem.xlsx');
+  await writeXlsxFile(sanitizeRowsForExcel(data), {
+    sheet: 'Modelo_Inventario',
+  }).toFile('Modelo_Inventario_Sazon_Helem.xlsx');
 }
 
 function normalizeText(value: string): string {
@@ -41,10 +57,29 @@ export async function parseInventarioExcel(file: File): Promise<{
   }>;
   skipped: number;
 }> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(new Uint8Array(buffer), { type: 'array' });
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1 });
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    throw new Error('Solo se permiten archivos Excel modernos (.xlsx).');
+  }
+  if (file.size === 0 || file.size > MAX_EXCEL_FILE_BYTES) {
+    throw new Error('El archivo Excel debe pesar menos de 2 MB.');
+  }
+
+  // Verify ZIP/XLSX magic bytes (PK\x03\x04)
+  const headerBytes = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  const isZip =
+    headerBytes.length === 4 &&
+    headerBytes[0] === 0x50 &&
+    headerBytes[1] === 0x4b &&
+    headerBytes[2] === 0x03 &&
+    headerBytes[3] === 0x04;
+  if (!isZip) {
+    throw new Error('El archivo seleccionado no es un documento .xlsx válido.');
+  }
+
+  const rows = await readSheet(file);
+  if (rows.length - 1 > MAX_EXCEL_ROWS) {
+    throw new Error(`El archivo excede el máximo de ${MAX_EXCEL_ROWS} filas permitidas.`);
+  }
 
   const items: Array<{
     rubro: string;
@@ -58,7 +93,12 @@ export async function parseInventarioExcel(file: File): Promise<{
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
     if (!row || row.length < 5) {
-      if (row && row.some((cell) => cell !== undefined && cell !== null && String(cell).trim() !== '')) {
+      if (
+        row &&
+        row.some(
+          (cell) => cell !== undefined && cell !== null && String(cell).trim() !== ''
+        )
+      ) {
         skipped++;
       }
       continue;
@@ -68,18 +108,25 @@ export async function parseInventarioExcel(file: File): Promise<{
     const matchedRubro = RUBROS_FIJOS.find(
       (r) => normalizeText(r) === normalizeText(rawRubro)
     );
-    const producto = String(row[1] ?? '').trim();
-    const unidad = String(row[2] ?? 'Unid').trim() || 'Unid';
-    const stock = Number(row[3]) || 0;
-    const stock_min = Number(row[4]) || 0;
+    const producto = String(row[1] ?? '').trim().slice(0, 120);
+    const unidad = (String(row[2] ?? 'Unid').trim() || 'Unid').slice(0, 30);
+    const stock = Number(row[3]);
+    const stock_min = Number(row[4]);
 
-    if (matchedRubro && producto) {
+    if (
+      matchedRubro &&
+      producto &&
+      Number.isFinite(stock) &&
+      stock >= 0 &&
+      Number.isFinite(stock_min) &&
+      stock_min >= 0
+    ) {
       items.push({
         rubro: matchedRubro,
         nombre: producto,
         unidad,
-        stock,
-        stock_min,
+        stock: Number(stock.toFixed(3)),
+        stock_min: Number(stock_min.toFixed(3)),
       });
     } else {
       skipped++;
@@ -89,10 +136,10 @@ export async function parseInventarioExcel(file: File): Promise<{
   return { items, skipped };
 }
 
-export function exportarComidasExcel(
+export async function exportarComidasExcel(
   comidas: ServedDish[],
   preciosPlatos: Record<string, number>
-): void {
+): Promise<void> {
   const data: (string | number)[][] = [
     [
       'Fecha',
@@ -124,19 +171,18 @@ export function exportarComidasExcel(
     ]);
   });
 
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Detalle_Comidas');
-  XLSX.writeFile(wb, 'Reporte_Detallado_Comidas_Servidas.xlsx');
+  await writeXlsxFile(sanitizeRowsForExcel(data), {
+    sheet: 'Detalle_Comidas',
+  }).toFile('Reporte_Detallado_Comidas_Servidas.xlsx');
 }
 
-export function exportarExcelPortalCliente(
+export async function exportarExcelPortalCliente(
   clienteActual: string,
   comidasCliente: ServedDish[],
   preciosPlatos: Record<string, number>,
   desdeFecha: string,
   hastaFecha: string
-): void {
+): Promise<void> {
   const data: (string | number)[][] = [
     [`Estado de Cuenta - ${clienteActual}`],
     [`Rango de fechas: ${desdeFecha || 'Inicio'} hasta ${hastaFecha || 'Hoy'}`],
@@ -178,23 +224,21 @@ export function exportarExcelPortalCliente(
   data.push([]);
   data.push(['TOTALES ACUMULADOS', '', '', '', totalRaciones, '', totalUSD, '']);
 
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Estado_de_Cuenta');
-  XLSX.writeFile(
-    wb,
+  await writeXlsxFile(sanitizeRowsForExcel(data), {
+    sheet: 'Estado_de_Cuenta',
+  }).toFile(
     `Estado_Cuenta_${clienteActual.replace(/\s+/g, '_')}_${desdeFecha || 'inicio'}_a_${hastaFecha || 'hoy'}.xlsx`
   );
 }
 
-export function exportarNominaExcel(
+export async function exportarNominaExcel(
   nomina: Employee[],
   asistencias: AttendanceRecord[],
   pagosNomina: Record<string, PayrollPayment>,
   mesSel: string,
   quincenaSel: string,
   tasaCambio: number
-): void {
+): Promise<void> {
   const data: (string | number)[][] = [
     ['Reporte de Nomina Quincenal (Base 20 Días) - El Sazón de Helem C.A.'],
     [`Mes: ${mesSel}`, `Periodo: ${quincenaSel}`, `Tasa Actual: ${tasaCambio} Bs/$`],
@@ -261,10 +305,9 @@ export function exportarNominaExcel(
     }
   });
 
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Nomina');
-  XLSX.writeFile(wb, `Nomina_Base20_${mesSel}_${quincenaSel}.xlsx`);
+  await writeXlsxFile(sanitizeRowsForExcel(data), {
+    sheet: 'Nomina',
+  }).toFile(`Nomina_Base20_${mesSel}_${quincenaSel}.xlsx`);
 }
 
 function drawDishCardsOnPdf(

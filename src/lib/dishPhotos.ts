@@ -1,4 +1,4 @@
-import { db } from './supabase';
+import { apiGet } from './api';
 
 const photoCache = new Map<number, string>();
 const inFlight = new Map<number, Promise<string>>();
@@ -20,17 +20,14 @@ async function fetchChunk(ids: number[]): Promise<Record<number, string>> {
   if (uniqueIds.length === 0) return result;
 
   try {
-    const { data, error } = await db
-      .from('comidas_servidas')
-      .select('id, foto_url')
-      .in('id', uniqueIds);
-
-    if (!error && data) {
-      for (const row of data as Array<{ id: number; foto_url?: string | null }>) {
-        const url = row.foto_url || '';
-        photoCache.set(row.id, url);
-        result[row.id] = url;
-      }
+    const data = await apiGet<{ photos?: Record<string, string> }>(
+      `/api/photos?ids=${uniqueIds.join(',')}`
+    );
+    const photos = data.photos || {};
+    for (const id of uniqueIds) {
+      const url = photos[String(id)] || '';
+      photoCache.set(id, url);
+      result[id] = url;
     }
   } catch {
     // Fallback to empty string so thumbnail renders default image
@@ -51,7 +48,6 @@ async function flushQueue(): Promise<void> {
   const batch = pendingQueue;
   pendingQueue = [];
 
-  // Group requests by dish ID
   const resolversById = new Map<number, Array<(url: string) => void>>();
   for (const item of batch) {
     const list = resolversById.get(item.id) || [];
@@ -61,7 +57,6 @@ async function flushQueue(): Promise<void> {
 
   const allIds = Array.from(resolversById.keys());
 
-  // Process in small chunks so Postgres never hits statement_timeout
   for (let i = 0; i < allIds.length; i += CHUNK_SIZE) {
     const chunkIds = allIds.slice(i, i + CHUNK_SIZE);
     const chunkData = await fetchChunk(chunkIds);
@@ -78,10 +73,9 @@ export function getCachedDishPhoto(id: number): string | undefined {
   return photoCache.get(id);
 }
 
-export function setCachedDishPhoto(id: number, url: string): void {
-  if (url) {
-    photoCache.set(id, url);
-  }
+export function clearDishPhotoCache(): void {
+  photoCache.clear();
+  inFlight.clear();
 }
 
 export function fetchDishPhoto(id: number): Promise<string> {
