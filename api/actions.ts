@@ -919,11 +919,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     if (action === 'pay_period') {
-      // SERVER-SIDE CALCULATION: never trust amounts/days sent by the browser!
+      // SERVER-SIDE CALCULATION WITH CUMULATIVE RESET:
+      // Pending days = attended days in period - already paid days in period.
+      // Each payout saves a unique control receipt and resets pending days to 0.
       const cedula = cleanText(payload.cedula, 3, 30);
       const mes = isValidISOMonth(payload.mes) ? payload.mes : null;
       const quincena =
-        payload.quincena === 'Q1' || payload.quincena === 'Q2'
+        payload.quincena === 'Q1' ||
+        payload.quincena === 'Q2' ||
+        payload.quincena === 'MES'
           ? payload.quincena
           : null;
 
@@ -932,39 +936,60 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
-      const [{ data: emp }, { data: asistRows }, { data: configRow }] =
-        await Promise.all([
-          admin
-            .from('empleados')
-            .select('cedula, sueldo_mensual')
-            .eq('cedula', cedula)
-            .maybeSingle(),
-          admin
-            .from('asistencias')
-            .select('fecha, presente')
-            .eq('cedula', cedula)
-            .eq('presente', true)
-            .like('fecha', `${mes}-%`),
-          admin
-            .from('app_config')
-            .select('value')
-            .eq('key', 'tasa_cambio')
-            .maybeSingle(),
-        ]);
+      const [
+        { data: emp },
+        { data: asistRows },
+        { data: existingPayments },
+        { data: configRow },
+      ] = await Promise.all([
+        admin
+          .from('empleados')
+          .select('cedula, sueldo_mensual')
+          .eq('cedula', cedula)
+          .maybeSingle(),
+        admin
+          .from('asistencias')
+          .select('fecha, presente')
+          .eq('cedula', cedula)
+          .eq('presente', true)
+          .like('fecha', `${mes}-%`),
+        admin
+          .from('pagos_nomina')
+          .select('quincena, dias_pagados, pagado')
+          .eq('cedula', cedula)
+          .eq('mes', mes)
+          .eq('pagado', true),
+        admin
+          .from('app_config')
+          .select('value')
+          .eq('key', 'tasa_cambio')
+          .maybeSingle(),
+      ]);
 
       if (!emp) {
         res.status(404).json({ error: 'Trabajador no encontrado.' });
         return;
       }
 
-      const diasPagados = (asistRows || []).filter((a) => {
+      const diasAsistidos = (asistRows || []).filter((a) => {
         const dia = parseInt(String(a.fecha).split('-')[2], 10);
-        return quincena === 'Q1' ? dia >= 1 && dia <= 15 : dia >= 16 && dia <= 31;
+        if (quincena === 'Q1') return dia >= 1 && dia <= 15;
+        if (quincena === 'Q2') return dia >= 16 && dia <= 31;
+        return dia >= 1 && dia <= 31;
       }).length;
 
-      if (diasPagados <= 0) {
+      const diasYaPagados = (existingPayments || [])
+        .filter((p) => {
+          if (quincena === 'MES') return true;
+          return p.quincena === quincena;
+        })
+        .reduce((acc, p) => acc + (parseInt(String(p.dias_pagados || 0), 10) || 0), 0);
+
+      const diasPendientes = Math.max(0, diasAsistidos - diasYaPagados);
+
+      if (diasPendientes <= 0) {
         res.status(400).json({
-          error: 'Este trabajador tiene 0 días trabajados en este periodo.',
+          error: 'Este trabajador tiene 0 días pendientes por pagar en este periodo.',
         });
         return;
       }
@@ -972,36 +997,40 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const tasaRaw = configRow?.value ? parseFloat(configRow.value) : 36.5;
       const tasaCambio = Number.isFinite(tasaRaw) && tasaRaw > 0 ? tasaRaw : 36.5;
       const sueldoMensual = parseFloat(emp.sueldo_mensual) || 0;
-      const montoUSD = Number(((sueldoMensual / 20) * diasPagados).toFixed(2));
+      const montoUSD = Number(((sueldoMensual / 20) * diasPendientes).toFixed(2));
       const montoBS = Number((montoUSD * tasaCambio).toFixed(2));
-      const clavePago = `${mes}_${quincena}_${cedula}`;
+      // Unique key per payment receipt so multiple weekly/partial payouts are saved in history
+      const clavePago = `${mes}_${quincena}_${cedula}_${Date.now()}`;
 
-      const { error } = await admin.from('pagos_nomina').upsert(
-        [
-          {
-            clave_pago: clavePago,
-            cedula,
-            mes,
-            quincena,
-            dias_pagados: diasPagados,
-            monto_usd: montoUSD,
-            monto_bs: montoBS,
-            tasa_cambio: tasaCambio,
-            pagado: true,
-            fecha_pago: getTodayISO(),
-          },
-        ],
-        { onConflict: 'clave_pago' }
-      );
+      const { error } = await admin.from('pagos_nomina').insert([
+        {
+          clave_pago: clavePago,
+          cedula,
+          mes,
+          quincena,
+          dias_pagados: diasPendientes,
+          monto_usd: montoUSD,
+          monto_bs: montoBS,
+          tasa_cambio: tasaCambio,
+          pagado: true,
+          fecha_pago: getTodayISO(),
+        },
+      ]);
 
       if (error) {
-        res.status(500).json({ error: 'No se pudo registrar el pago quincenal.' });
+        res.status(500).json({ error: 'No se pudo registrar el pago en el control.' });
         return;
       }
 
       res.status(200).json({
         ok: true,
-        payment: { diasPagados, montoUSD, montoBS, tasaCambio },
+        payment: {
+          clavePago,
+          diasPagados: diasPendientes,
+          montoUSD,
+          montoBS,
+          tasaCambio,
+        },
       });
       return;
     }

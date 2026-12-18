@@ -83,9 +83,10 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
 
   // Period Filters
   const [mesSel, setMesSel] = useState(getCurrentMonthISO());
-  const [quincenaSel, setQuincenaSel] = useState<'Q1' | 'Q2'>(() =>
+  const [quincenaSel, setQuincenaSel] = useState<'Q1' | 'Q2' | 'MES'>(() =>
     new Date().getDate() <= 15 ? 'Q1' : 'Q2'
   );
+  const [soloMesHistorial, setSoloMesHistorial] = useState(true);
   const [fechaAsistencia, setFechaAsistencia] = useState(getTodayISO());
   const [busyCedula, setBusyCedula] = useState<string | null>(null);
 
@@ -147,7 +148,65 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
     }
   };
 
-  const pagosHistorial = Object.values(pagosNomina).filter((p) => p.pagado);
+  const todosPagos = Object.values(pagosNomina).filter((p) => p.pagado);
+  const pagosHistorial = soloMesHistorial
+    ? todosPagos.filter((p) => p.mes === mesSel)
+    : todosPagos;
+  const totalHistorialUSD = pagosHistorial.reduce(
+    (acc, p) => acc + (Number(p.montoUSD) || 0),
+    0
+  );
+
+  const calcEmpStats = (emp: Employee) => {
+    const pagoDia = emp.sueldoMensual / 20;
+    const diasAsistidos = asistencias.filter((a) => {
+      if (!a.fecha || a.cedula !== emp.cedula || !a.presente) return false;
+      if (!a.fecha.startsWith(mesSel)) return false;
+      const dia = parseInt(a.fecha.split('-')[2], 10);
+      if (quincenaSel === 'Q1') return dia >= 1 && dia <= 15;
+      if (quincenaSel === 'Q2') return dia >= 16 && dia <= 31;
+      return dia >= 1 && dia <= 31;
+    }).length;
+
+    const pagosEmpPeriodo = todosPagos.filter((p) => {
+      if (p.cedula !== emp.cedula || p.mes !== mesSel) return false;
+      if (quincenaSel === 'MES') return true;
+      return p.quincena === quincenaSel;
+    });
+
+    const diasYaPagados = pagosEmpPeriodo.reduce(
+      (acc, p) => acc + (Number(p.diasPagados) || 0),
+      0
+    );
+    const diasPendientes = Math.max(0, diasAsistidos - diasYaPagados);
+    const totalUSD = Number((diasPendientes * pagoDia).toFixed(2));
+    const totalBS = Number((totalUSD * tasaCambio).toFixed(2));
+
+    const textoCopiar = `PAGO MOVIL:\nCedula: ${emp.cedula}\nBanco: ${
+      emp.banco || 'N/A'
+    }\nTelefono: ${emp.telefono || 'N/A'}\nMonto: ${formatBs(
+      totalBS
+    )} (${diasPendientes} dias - ${
+      quincenaSel === 'MES' ? 'Corte Semanal/Mes' : quincenaSel
+    })`;
+
+    return {
+      diasAsistidos,
+      diasYaPagados,
+      diasPendientes,
+      totalUSD,
+      totalBS,
+      pagosCount: pagosEmpPeriodo.length,
+      textoCopiar,
+    };
+  };
+
+  const periodoLabel =
+    quincenaSel === 'Q1'
+      ? '1ra Quincena (01-15)'
+      : quincenaSel === 'Q2'
+      ? '2da Quincena (16-31)'
+      : 'Corte Libre / Semanal (Todo el Mes)';
 
   return (
     <div className="space-y-6">
@@ -345,21 +404,24 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                 htmlFor="filtroQuincenaNomina"
                 className="block text-sm font-semibold text-slate-700 mb-1.5"
               >
-                Quincena a Liquidar
+                Modalidad / Periodo de Corte
               </label>
               <select
                 id="filtroQuincenaNomina"
                 value={quincenaSel}
-                onChange={(e) => setQuincenaSel(e.target.value as 'Q1' | 'Q2')}
+                onChange={(e) =>
+                  setQuincenaSel(e.target.value as 'Q1' | 'Q2' | 'MES')
+                }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#8B1E3F] focus:outline-none"
               >
+                <option value="MES">Corte Semanal / Acumulado del Mes (01 al 31)</option>
                 <option value="Q1">Primera Quincena (Días 01 al 15)</option>
                 <option value="Q2">Segunda Quincena (Días 16 al 31)</option>
               </select>
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Al marcar <strong className="text-slate-700">Pagado</strong>, la cuenta pendiente del corte reinicia a 0 días y el comprobante queda guardado en el historial con la tasa aplicada del día.
+              Al pulsar <strong className="text-slate-700">PAGAR</strong>, los días pendientes se guardan como un recibo en el <strong className="text-slate-700">Control de Pagos</strong> y el contador vuelve a <strong className="text-slate-700">0 días</strong>. Al marcar nuevas asistencias (ej. otra semana de 5 días o una nueva quincena), el conteo vuelve a iniciar automáticamente desde cero.
             </p>
 
             <button
@@ -388,37 +450,27 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-200 px-5 sm:px-6 py-4">
           <h2 className="font-display text-base font-bold text-slate-900">
-            Liquidación Activa ({mesSel} · {quincenaSel === 'Q1' ? '1ra Quincena' : '2da Quincena'})
+            Liquidación Activa ({mesSel} · {periodoLabel})
           </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Contador de días pendientes por pagar: se reinicia a 0 al confirmar cada pago y vuelve a sumar con cada nueva asistencia.
+          </p>
         </div>
 
         {/* Mobile Cards */}
         <div className="md:hidden divide-y divide-slate-100">
           {nomina.map((emp) => {
-            const pagoDia = emp.sueldoMensual / 20;
-            const asistenciasEmp = asistencias.filter((a) => {
-              if (!a.fecha || a.cedula !== emp.cedula || !a.presente)
-                return false;
-              if (!a.fecha.startsWith(mesSel)) return false;
-              const dia = parseInt(a.fecha.split('-')[2], 10);
-              if (quincenaSel === 'Q1') return dia >= 1 && dia <= 15;
-              return dia >= 16 && dia <= 31;
-            });
+            const {
+              diasAsistidos,
+              diasYaPagados,
+              diasPendientes,
+              totalUSD,
+              totalBS,
+              pagosCount,
+              textoCopiar,
+            } = calcEmpStats(emp);
 
-            const diasReales = asistenciasEmp.length;
             const clavePago = `${mesSel}_${quincenaSel}_${emp.cedula}`;
-            const regPago = pagosNomina[clavePago];
-            const estaPagado = Boolean(regPago && regPago.pagado);
-
-            const diasPendientes = estaPagado ? 0 : diasReales;
-            const totalUSD = diasPendientes * pagoDia;
-            const totalBS = totalUSD * tasaCambio;
-
-            const textoCopiar = `PAGO MOVIL:\nCedula: ${emp.cedula}\nBanco: ${
-              emp.banco || 'N/A'
-            }\nTelefono: ${emp.telefono || 'N/A'}\nMonto: ${formatBs(
-              totalBS
-            )} (${diasPendientes} dias - ${quincenaSel})`;
 
             return (
               <div key={emp.id} className="p-4 space-y-3">
@@ -431,13 +483,20 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                       <span className="font-mono">{emp.cedula}</span> ·{' '}
                       {emp.banco || 'N/A'} {emp.telefono || ''}
                     </p>
+                    <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
+                      Asistidos: {diasAsistidos}d · Ya pagados: {diasYaPagados}d
+                      {pagosCount > 0 ? ` (${pagosCount} pagos)` : ''}
+                    </p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="font-mono text-sm font-bold tabular-nums text-[#8B1E3F]">
                       {formatBs(totalBS)}
                     </p>
                     <p className="font-mono text-xs tabular-nums text-slate-600">
-                      {formatUSD(totalUSD)} · {diasPendientes}d
+                      {formatUSD(totalUSD)} ·{' '}
+                      <span className="font-bold text-slate-900">
+                        {diasPendientes}d pend.
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -445,51 +504,48 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                      estaPagado ? 'text-emerald-700' : 'text-rose-700'
+                      diasPendientes > 0
+                        ? 'text-rose-700'
+                        : diasYaPagados > 0
+                        ? 'text-emerald-700'
+                        : 'text-slate-400'
                     }`}
                   >
-                    {estaPagado ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Pagado (0)</span>
-                      </>
-                    ) : (
+                    {diasPendientes > 0 ? (
                       <>
                         <Clock className="h-3.5 w-3.5" />
-                        <span>Pendiente</span>
+                        <span>Por pagar ({diasPendientes}d)</span>
                       </>
+                    ) : diasYaPagados > 0 ? (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Al día (reiniciado a 0)</span>
+                      </>
+                    ) : (
+                      <span>Sin días acumulados</span>
                     )}
                   </span>
 
                   <div className="flex items-center gap-2">
-                    {!estaPagado ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPayPeriod({
-                            clavePago,
-                            cedula: emp.cedula,
-                            mes: mesSel,
-                            quincena: quincenaSel,
-                            diasPagados: diasReales,
-                            montoUSD: totalUSD,
-                            montoBS: totalBS,
-                            nombreEmpleado: emp.nombre,
-                          })
-                        }
-                        className="min-h-9 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white"
-                      >
-                        PAGADO
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onRevertPayment(clavePago)}
-                        className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-                      >
-                        Revertir
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={diasPendientes <= 0}
+                      onClick={() =>
+                        onPayPeriod({
+                          clavePago,
+                          cedula: emp.cedula,
+                          mes: mesSel,
+                          quincena: quincenaSel,
+                          diasPagados: diasPendientes,
+                          montoUSD: totalUSD,
+                          montoBS: totalBS,
+                          nombreEmpleado: emp.nombre,
+                        })
+                      }
+                      className="min-h-9 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white disabled:bg-slate-200 disabled:text-slate-400"
+                    >
+                      {diasPendientes > 0 ? `PAGAR (${diasPendientes}d)` : 'AL DÍA'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleCopyPagoMovil(textoCopiar)}
@@ -511,9 +567,9 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <th className="px-4 py-3 text-left">Empleado</th>
-                <th className="px-4 py-3 text-right">Días Pend.</th>
-                <th className="px-4 py-3 text-right">Monto ($)</th>
-                <th className="px-4 py-3 text-right">Monto (Bs.)</th>
+                <th className="px-4 py-3 text-right">Días Pend. (Contador)</th>
+                <th className="px-4 py-3 text-right">Por Pagar ($)</th>
+                <th className="px-4 py-3 text-right">Por Pagar (Bs.)</th>
                 <th className="px-4 py-3 text-left">Pago Móvil</th>
                 <th className="px-4 py-3 text-left">Estatus</th>
                 <th className="px-4 py-3 text-right">Acciones</th>
@@ -521,30 +577,17 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {nomina.map((emp) => {
-                const pagoDia = emp.sueldoMensual / 20;
-                const asistenciasEmp = asistencias.filter((a) => {
-                  if (!a.fecha || a.cedula !== emp.cedula || !a.presente)
-                    return false;
-                  if (!a.fecha.startsWith(mesSel)) return false;
-                  const dia = parseInt(a.fecha.split('-')[2], 10);
-                  if (quincenaSel === 'Q1') return dia >= 1 && dia <= 15;
-                  return dia >= 16 && dia <= 31;
-                });
+                const {
+                  diasAsistidos,
+                  diasYaPagados,
+                  diasPendientes,
+                  totalUSD,
+                  totalBS,
+                  pagosCount,
+                  textoCopiar,
+                } = calcEmpStats(emp);
 
-                const diasReales = asistenciasEmp.length;
                 const clavePago = `${mesSel}_${quincenaSel}_${emp.cedula}`;
-                const regPago = pagosNomina[clavePago];
-                const estaPagado = Boolean(regPago && regPago.pagado);
-
-                const diasPendientes = estaPagado ? 0 : diasReales;
-                const totalUSD = diasPendientes * pagoDia;
-                const totalBS = totalUSD * tasaCambio;
-
-                const textoCopiar = `PAGO MOVIL:\nCedula: ${emp.cedula}\nBanco: ${
-                  emp.banco || 'N/A'
-                }\nTelefono: ${emp.telefono || 'N/A'}\nMonto: ${formatBs(
-                  totalBS
-                )} (${diasPendientes} dias - ${quincenaSel})`;
 
                 return (
                   <tr key={emp.id} className="hover:bg-slate-50/70">
@@ -557,14 +600,18 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                       </p>
                     </td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums">
-                      <span className="font-semibold text-slate-900">
+                      <span
+                        className={`font-bold ${
+                          diasPendientes > 0
+                            ? 'text-[#8B1E3F]'
+                            : 'text-emerald-700'
+                        }`}
+                      >
                         {diasPendientes} días
                       </span>
-                      {estaPagado && (
-                        <span className="block text-xs text-emerald-700">
-                          Pagados: {regPago.diasPagados || diasReales}d
-                        </span>
-                      )}
+                      <span className="block text-[11px] text-slate-500">
+                        Asist: {diasAsistidos}d · Pag: {diasYaPagados}d
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
                       {formatUSD(totalUSD)}
@@ -583,52 +630,53 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                          estaPagado ? 'text-emerald-700' : 'text-rose-700'
+                          diasPendientes > 0
+                            ? 'text-rose-700'
+                            : diasYaPagados > 0
+                            ? 'text-emerald-700'
+                            : 'text-slate-400'
                         }`}
                       >
-                        {estaPagado ? (
-                          <>
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Pagado (0)</span>
-                          </>
-                        ) : (
+                        {diasPendientes > 0 ? (
                           <>
                             <Clock className="h-3.5 w-3.5" />
                             <span>Pendiente</span>
                           </>
+                        ) : diasYaPagados > 0 ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>
+                              Al día ({pagosCount} {pagosCount === 1 ? 'pago' : 'pagos'})
+                            </span>
+                          </>
+                        ) : (
+                          <span>Sin días</span>
                         )}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {!estaPagado ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onPayPeriod({
-                                clavePago,
-                                cedula: emp.cedula,
-                                mes: mesSel,
-                                quincena: quincenaSel,
-                                diasPagados: diasReales,
-                                montoUSD: totalUSD,
-                                montoBS: totalBS,
-                                nombreEmpleado: emp.nombre,
-                              })
-                            }
-                            className="min-h-8 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-                          >
-                            PAGADO
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => onRevertPayment(clavePago)}
-                            className="min-h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            Revertir
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          disabled={diasPendientes <= 0}
+                          onClick={() =>
+                            onPayPeriod({
+                              clavePago,
+                              cedula: emp.cedula,
+                              mes: mesSel,
+                              quincena: quincenaSel,
+                              diasPagados: diasPendientes,
+                              montoUSD: totalUSD,
+                              montoBS: totalBS,
+                              nombreEmpleado: emp.nombre,
+                            })
+                          }
+                          className="min-h-8 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                          {diasPendientes > 0
+                            ? `PAGAR (${diasPendientes}d)`
+                            : 'AL DÍA (0d)'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleCopyPagoMovil(textoCopiar)}
@@ -648,18 +696,51 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
         </div>
       </div>
 
-      {/* Saved Payroll History */}
+      {/* Saved Payroll Control / History */}
       <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden">
-        <div className="border-b border-slate-200 px-5 sm:px-6 py-4 flex items-center gap-2">
-          <History className="h-4 w-4 text-emerald-700" />
-          <h2 className="font-display text-base font-bold text-slate-900">
-            Historial de Pagos Quincenales Guardados
-          </h2>
+        <div className="border-b border-slate-200 px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-emerald-700 shrink-0" />
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Control de Pagos Realizados ({pagosHistorial.length})
+              </h2>
+              <p className="text-xs font-mono tabular-nums text-emerald-700">
+                Total pagado {soloMesHistorial ? `en ${mesSel}` : 'histórico'}:{' '}
+                {formatUSD(totalHistorialUSD)}
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setSoloMesHistorial(true)}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                soloMesHistorial
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Mes ({mesSel})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoloMesHistorial(false)}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                !soloMesHistorial
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Todos
+            </button>
+          </div>
         </div>
 
         {pagosHistorial.length === 0 ? (
           <p className="px-6 py-8 text-center text-sm text-slate-500">
-            Aún no se han registrado pagos quincenales guardados.
+            Aún no se han registrado pagos en este filtro.
           </p>
         ) : (
           <>
@@ -672,6 +753,8 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                     ? '1ra Q'
                     : p.quincena === 'Q2'
                     ? '2da Q'
+                    : p.quincena === 'MES'
+                    ? 'Semanal/Mes'
                     : p.quincena;
 
                 return (
@@ -684,7 +767,8 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                         {emp ? emp.nombre : p.cedula}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                        {p.mes} · {labelQuin} · {p.diasPagados}d · Tasa{' '}
+                        {p.fecha_pago ? `${p.fecha_pago} · ` : ''}
+                        {labelQuin} · {p.diasPagados}d · Tasa{' '}
                         {p.tasaCambio > 0 ? p.tasaCambio.toFixed(2) : 'N/A'}
                       </p>
                     </div>
@@ -700,7 +784,8 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onRevertPayment(p.clave_pago)}
-                        aria-label="Eliminar del historial"
+                        aria-label="Anular pago del control"
+                        title="Anular pago y devolver días a pendientes"
                         className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -716,13 +801,13 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
-                    <th className="px-4 py-3 text-left">Periodo / Mes</th>
+                    <th className="px-4 py-3 text-left">Fecha Pago / Corte</th>
                     <th className="px-4 py-3 text-left">Empleado</th>
                     <th className="px-4 py-3 text-right">Días Pagados</th>
                     <th className="px-4 py-3 text-right">Monto ($)</th>
                     <th className="px-4 py-3 text-right">Tasa Aplicada</th>
                     <th className="px-4 py-3 text-right">Monto (Bs.)</th>
-                    <th className="px-4 py-3 text-right">Acción</th>
+                    <th className="px-4 py-3 text-right">Anular</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -733,16 +818,19 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                         ? '1ra Quincena (1-15)'
                         : p.quincena === 'Q2'
                         ? '2da Quincena (16-31)'
+                        : p.quincena === 'MES'
+                        ? 'Corte Semanal / Mes'
                         : p.quincena;
 
                     return (
                       <tr key={p.clave_pago} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
                           <span className="font-mono font-semibold text-slate-900">
-                            {p.mes}
+                            {p.fecha_pago || p.mes}
                           </span>
-                          <span className="text-slate-400 mx-1.5">·</span>
-                          <span className="text-xs text-slate-600">{labelQuin}</span>
+                          <span className="block text-xs text-slate-500">
+                            {p.mes} · {labelQuin}
+                          </span>
                         </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold text-slate-900">
@@ -754,7 +842,7 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-800">
                           {p.diasPagados} días
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
@@ -772,7 +860,8 @@ export const NominaSection: React.FC<NominaSectionProps> = ({
                           <button
                             type="button"
                             onClick={() => onRevertPayment(p.clave_pago)}
-                            aria-label="Eliminar del historial"
+                            aria-label="Anular pago del control"
+                            title="Anular pago y devolver días a pendientes"
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

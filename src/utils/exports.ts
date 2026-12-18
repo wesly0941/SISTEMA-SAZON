@@ -239,9 +239,10 @@ export async function exportarNominaExcel(
   quincenaSel: string,
   tasaCambio: number
 ): Promise<void> {
+  const todosPagos = Object.values(pagosNomina).filter((p) => p.pagado);
   const data: (string | number)[][] = [
-    ['Reporte de Nomina Quincenal (Base 20 Días) - El Sazón de Helem C.A.'],
-    [`Mes: ${mesSel}`, `Periodo: ${quincenaSel}`, `Tasa Actual: ${tasaCambio} Bs/$`],
+    ['Reporte de Nomina y Control de Pagos (Base 20 Días) - El Sazón de Helem C.A.'],
+    [`Mes: ${mesSel}`, `Corte: ${quincenaSel}`, `Tasa Actual: ${tasaCambio} Bs/$`],
     [],
     [
       'Cédula',
@@ -250,59 +251,65 @@ export async function exportarNominaExcel(
       'Banco',
       'Teléfono',
       'Sueldo Base ($)',
-      'Días',
-      'Total ($)',
-      'Tasa Guardada',
-      'Total (Bs)',
+      'Días Asistidos',
+      'Días Ya Pagados',
+      'Días Pendientes',
+      'Ya Pagado ($)',
+      'Pendiente ($)',
+      'Pendiente (Bs)',
       'Estatus',
     ],
   ];
 
   nomina.forEach((emp) => {
     const pagoDia = emp.sueldoMensual / 20;
-    const clavePago = `${mesSel}_${quincenaSel}_${emp.cedula}`;
-    const regPago = pagosNomina[clavePago];
+    const diasAsistidos = asistencias.filter((a) => {
+      if (!a.fecha || a.cedula !== emp.cedula || !a.presente) return false;
+      if (!a.fecha.startsWith(mesSel)) return false;
+      const dia = parseInt(a.fecha.split('-')[2], 10);
+      if (quincenaSel === 'Q1') return dia >= 1 && dia <= 15;
+      if (quincenaSel === 'Q2') return dia >= 16 && dia <= 31;
+      return dia >= 1 && dia <= 31;
+    }).length;
 
-    if (regPago && regPago.pagado) {
-      data.push([
-        emp.cedula,
-        emp.nombre,
-        emp.cargo,
-        emp.banco,
-        emp.telefono,
-        emp.sueldoMensual,
-        regPago.diasPagados,
-        regPago.montoUSD,
-        regPago.tasaCambio,
-        regPago.montoBS,
-        'PAGADO',
-      ]);
-    } else {
-      const asistenciasEmp = asistencias.filter((a) => {
-        if (!a.fecha || a.cedula !== emp.cedula || !a.presente) return false;
-        if (!a.fecha.startsWith(mesSel)) return false;
-        const dia = parseInt(a.fecha.split('-')[2], 10);
-        if (quincenaSel === 'Q1') return dia >= 1 && dia <= 15;
-        if (quincenaSel === 'Q2') return dia >= 16 && dia <= 31;
-        return true;
-      });
-      const dias = asistenciasEmp.length;
-      const usd = dias * pagoDia;
-      const bs = usd * tasaCambio;
-      data.push([
-        emp.cedula,
-        emp.nombre,
-        emp.cargo,
-        emp.banco,
-        emp.telefono,
-        emp.sueldoMensual,
-        dias,
-        usd,
-        tasaCambio,
-        bs,
-        'PENDIENTE',
-      ]);
-    }
+    const pagosEmp = todosPagos.filter((p) => {
+      if (p.cedula !== emp.cedula || p.mes !== mesSel) return false;
+      if (quincenaSel === 'MES') return true;
+      return p.quincena === quincenaSel;
+    });
+
+    const diasPagados = pagosEmp.reduce(
+      (acc, p) => acc + (Number(p.diasPagados) || 0),
+      0
+    );
+    const yaPagadoUSD = Number(
+      pagosEmp.reduce((acc, p) => acc + (Number(p.montoUSD) || 0), 0).toFixed(2)
+    );
+    const diasPendientes = Math.max(0, diasAsistidos - diasPagados);
+    const pendienteUSD = Number((diasPendientes * pagoDia).toFixed(2));
+    const pendienteBS = Number((pendienteUSD * tasaCambio).toFixed(2));
+    const estatus =
+      diasPendientes > 0
+        ? 'PENDIENTE'
+        : diasPagados > 0
+        ? 'AL DÍA'
+        : 'SIN DÍAS';
+
+    data.push([
+      emp.cedula,
+      emp.nombre,
+      emp.cargo,
+      emp.banco,
+      emp.telefono,
+      emp.sueldoMensual,
+      diasAsistidos,
+      diasPagados,
+      diasPendientes,
+      yaPagadoUSD,
+      pendienteUSD,
+      pendienteBS,
+      estatus,
+    ]);
   });
 
   await writeXlsxFile(sanitizeRowsForExcel(data), {

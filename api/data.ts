@@ -300,7 +300,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           const { data, error } = await admin
             .from('pagos_nomina')
             .select(
-              'id, clave_pago, cedula, mes, quincena, pagado, monto_usd, monto_bs, tasa_cambio, dias_pagados'
+              'id, clave_pago, cedula, mes, quincena, pagado, monto_usd, monto_bs, tasa_cambio, dias_pagados, fecha_pago'
             )
             .order('id', { ascending: false });
           if (!error && data) {
@@ -317,6 +317,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
                 montoBS: parseFloat(p.monto_bs || 0),
                 tasaCambio: parseFloat(p.tasa_cambio || 0),
                 diasPagados: parseInt(p.dias_pagados || 0, 10),
+                fecha_pago: p.fecha_pago
+                  ? String(p.fecha_pago).substring(0, 10)
+                  : '',
               };
             });
             payload.pagosNomina = next;

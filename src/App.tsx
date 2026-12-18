@@ -897,28 +897,33 @@ export default function App() {
     const etiquetaQuincena =
       payload.quincena === 'Q1'
         ? '1ra Quincena (01 al 15)'
-        : '2da Quincena (16 al 31)';
+        : payload.quincena === 'Q2'
+        ? '2da Quincena (16 al 31)'
+        : 'Corte Semanal / Acumulado del Mes';
 
     requestConfirm({
       title: `Confirmar pago a ${payload.nombreEmpleado}`,
-      description: `Periodo: ${etiquetaQuincena} (${payload.mes})\nDías trabajados: ${
+      description: `Corte: ${etiquetaQuincena} (${payload.mes})\nDías pendientes a pagar: ${
         payload.diasPagados
       }\nMonto estimado: ${formatUSD(payload.montoUSD)} / ${formatBs(
         payload.montoBS
       )}\nTasa activa: ${tasaCambio.toFixed(
         2
-      )} Bs/$\n\nEl servidor verificará y calculará el monto definitivo al confirmar.`,
-      confirmLabel: 'Confirmar Pago',
+      )} Bs/$\n\nEste pago se guardará en el Control de Pagos y el contador de días pendientes volverá a 0.`,
+      confirmLabel: 'Confirmar y Reiniciar a 0',
       variant: 'primary',
       action: async () => {
-        // Only send identifiers; server recalculates days, USD, and Bs from DB truth
+        // Only send identifiers; server recalculates pending days, USD, and Bs from DB truth
         const res = await runAction('pay_period', {
           cedula: payload.cedula,
           mes: payload.mes,
           quincena: payload.quincena,
         });
         if (res) {
-          notify('Pago quincenal verificado y registrado en historial.', 'success');
+          notify(
+            'Pago guardado en el control y contador reiniciado a 0.',
+            'success'
+          );
           await syncData('section', 'secNominaSup', {
             force: true,
             silent: true,
