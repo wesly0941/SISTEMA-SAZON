@@ -58,7 +58,7 @@ export interface ServedDish {
   nombre: string;
   cliente: string;
   cantidad: number;
-  foto_url: string;
+  foto_url?: string | null;
   pagado: boolean;
 }
 

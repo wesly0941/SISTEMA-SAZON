@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="46" fill="#8B1E3F" stroke="#D4AF37" stroke-width="5" />
+  <circle cx="50" cy="50" r="38" fill="#FFFDF7" />
+  <path d="M 33 48 C 33 34 67 34 67 48 L 62 57 L 38 57 Z" fill="#8B1E3F" />
+  <rect x="36" y="59" width="28" height="4" rx="2" fill="#D4AF37" />
+  <text x="50" y="76" text-anchor="middle" fill="#8B1E3F" font-weight="800" font-size="13" font-family="sans-serif">HELEM</text>
+</svg>

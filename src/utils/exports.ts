@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
+import { loadDishPhotos } from '../lib/dishPhotos';
 import {
   AttendanceRecord,
   DailyConsumption,
@@ -335,13 +336,23 @@ function drawDishCardsOnPdf(
   return { y, granTotalUSD };
 }
 
-export function generarPDFSoloCliente(
+async function hydrateDishPhotos(comidas: ServedDish[]): Promise<ServedDish[]> {
+  const missingIds = comidas.filter((c) => !c.foto_url).map((c) => c.id);
+  if (missingIds.length === 0) return comidas;
+  const loaded = await loadDishPhotos(missingIds);
+  return comidas.map((c) => ({
+    ...c,
+    foto_url: c.foto_url || loaded[c.id] || '',
+  }));
+}
+
+export async function generarPDFSoloCliente(
   comidas: ServedDish[],
   preciosPlatos: Record<string, number>,
   clienteSel: string,
   fechaSel: string,
   tipoSel: string
-): void {
+): Promise<void> {
   const doc = new jsPDF('p', 'mm', 'a4');
 
   const comidasFiltradas = comidas.filter((c) => {
@@ -352,6 +363,8 @@ export function generarPDFSoloCliente(
     const matchTipo = !tipoSel || c.tipo === tipoSel;
     return matchFecha && matchCliente && matchTipo;
   });
+
+  const comidasConFotos = await hydrateDishPhotos(comidasFiltradas);
 
   doc.setFillColor(139, 30, 63);
   doc.rect(0, 0, 210, 32, 'F');
@@ -372,13 +385,13 @@ export function generarPDFSoloCliente(
   doc.text('Relación de Platos Servidos y Fichas', 14, y);
   y += 8;
 
-  if (comidasFiltradas.length === 0) {
+  if (comidasConFotos.length === 0) {
     doc.setTextColor(40, 40, 40);
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.text('No existen registros de comidas para los filtros seleccionados.', 14, y);
   } else {
-    const res = drawDishCardsOnPdf(doc, comidasFiltradas, preciosPlatos, y);
+    const res = drawDishCardsOnPdf(doc, comidasConFotos, preciosPlatos, y);
     y = res.y;
     if (y > 260) {
       doc.addPage();
@@ -396,12 +409,12 @@ export function generarPDFSoloCliente(
   doc.save(`Ficha_Cliente_${clienteSlug}_${fechaSel}.pdf`);
 }
 
-export function generarPDFConsolidadoInterno(
+export async function generarPDFConsolidadoInterno(
   comidas: ServedDish[],
   consumos: DailyConsumption[],
   preciosPlatos: Record<string, number>,
   fechaSel: string
-): void {
+): Promise<void> {
   const doc = new jsPDF('p', 'mm', 'a4');
 
   const comidasFiltradas = comidas.filter(
@@ -409,6 +422,7 @@ export function generarPDFConsolidadoInterno(
       (c.fecha_limpia || (c.fecha_full ? String(c.fecha_full).substring(0, 10) : '')) ===
       fechaSel
   );
+  const comidasConFotos = await hydrateDishPhotos(comidasFiltradas);
   const consumosFiltrados = consumos.filter(
     (c) =>
       (c.fecha_limpia || (c.fecha ? String(c.fecha).substring(0, 10) : '')) === fechaSel
@@ -432,14 +446,14 @@ export function generarPDFConsolidadoInterno(
   doc.text('1. Relación de Platos Servidos a Clientes', 14, y);
   y += 8;
 
-  if (comidasFiltradas.length === 0) {
+  if (comidasConFotos.length === 0) {
     doc.setTextColor(40, 40, 40);
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.text('No existen registros de comidas para esta fecha.', 14, y);
     y += 12;
   } else {
-    const res = drawDishCardsOnPdf(doc, comidasFiltradas, preciosPlatos, y);
+    const res = drawDishCardsOnPdf(doc, comidasConFotos, preciosPlatos, y);
     y = res.y;
     if (y + 15 > 275) {
       doc.addPage();

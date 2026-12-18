@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo, useDeferredValue } from 'react';
 import {
   FileSpreadsheet,
   Download,
@@ -38,6 +38,14 @@ interface InventarioSectionProps {
   onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export const InventarioSection: React.FC<InventarioSectionProps> = ({
   inventario,
   onAddOrUpdateProduct,
@@ -55,19 +63,27 @@ export const InventarioSection: React.FC<InventarioSectionProps> = ({
   const [uploadingExcel, setUploadingExcel] = useState(false);
 
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [filterRubro, setFilterRubro] = useState('');
   const excelInputRef = useRef<HTMLInputElement>(null);
 
-  const prodsEnRubro = inventario.filter((i) => i.rubro === rubro);
+  const prodsEnRubro = useMemo(
+    () => inventario.filter((i) => i.rubro === rubro),
+    [inventario, rubro]
+  );
 
-  const filtrados = inventario.filter((item) => {
-    const q = search.toLowerCase();
-    const matchSearch =
-      item.producto.toLowerCase().includes(q) ||
-      item.rubro.toLowerCase().includes(q);
-    const matchRubro = !filterRubro || item.rubro === filterRubro;
-    return matchSearch && matchRubro;
-  });
+  const filtrados = useMemo(() => {
+    const q = normalizeSearch(deferredSearch);
+    return inventario.filter((item) => {
+      const matchRubro = !filterRubro || item.rubro === filterRubro;
+      if (!matchRubro) return false;
+      if (!q) return true;
+      return (
+        normalizeSearch(item.producto).includes(q) ||
+        normalizeSearch(item.rubro).includes(q)
+      );
+    });
+  }, [inventario, deferredSearch, filterRubro]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

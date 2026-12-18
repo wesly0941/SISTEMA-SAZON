@@ -120,10 +120,11 @@ export const DiarioVisualSection: React.FC<DiarioVisualSectionProps> = ({
                 className="flex items-center gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5"
               >
                 <DishThumbnail
+                  dishId={p.id}
                   src={p.foto_url}
                   alt={p.nombre}
                   sizeClass="h-16 w-16"
-                  onClick={() => onPreviewPhoto(p.foto_url)}
+                  onClick={(url) => onPreviewPhoto(url)}
                 />
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-slate-900">

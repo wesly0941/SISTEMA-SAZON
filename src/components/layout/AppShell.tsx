@@ -62,6 +62,8 @@ interface AppShellProps {
   onLogout: () => void;
   onRefresh: () => void;
   refreshing: boolean;
+  autoSyncing?: boolean;
+  lastSyncedAt?: string;
   children: React.ReactNode;
 }
 
@@ -72,6 +74,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLogout,
   onRefresh,
   refreshing,
+  autoSyncing = false,
+  lastSyncedAt = '',
   children,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -136,11 +140,30 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
-            title="Actualizar datos"
+            title={
+              lastSyncedAt
+                ? `Auto-actualización cada 30 s · Última: ${lastSyncedAt} · Clic para actualizar ahora`
+                : 'Auto-actualización cada 30 s · Clic para actualizar ahora'
+            }
             aria-label="Actualizar datos"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors disabled:opacity-50"
+            className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors disabled:opacity-50"
           >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                refreshing || autoSyncing
+                  ? 'bg-amber-500 animate-pulse'
+                  : 'bg-emerald-500'
+              }`}
+              aria-hidden="true"
+            />
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing || autoSyncing ? 'animate-spin' : ''}`}
+            />
+            {lastSyncedAt && (
+              <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-slate-500 whitespace-nowrap">
+                {lastSyncedAt}
+              </span>
+            )}
           </button>
           <button
             type="button"

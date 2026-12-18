@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileDown, ClipboardList, IdCard } from 'lucide-react';
+import { FileDown, ClipboardList, IdCard, Loader2 } from 'lucide-react';
 import { Client, DailyConsumption, ServedDish } from '../../types';
 import { getTodayISO } from '../../utils/format';
 import {
@@ -27,26 +27,42 @@ export const PdfReportesSection: React.FC<PdfReportesSectionProps> = ({
   const [fechaCliente, setFechaCliente] = useState(today);
   const [tipoSel, setTipoSel] = useState('');
   const [fechaInterno, setFechaInterno] = useState(today);
+  const [loadingCliente, setLoadingCliente] = useState(false);
+  const [loadingInterno, setLoadingInterno] = useState(false);
 
-  const handlePdfCliente = () => {
-    generarPDFSoloCliente(
-      registroComidas,
-      preciosPlatos,
-      clienteSel,
-      fechaCliente,
-      tipoSel
-    );
-    onNotify('Ficha diaria para cliente generada en PDF.', 'success');
+  const handlePdfCliente = async () => {
+    setLoadingCliente(true);
+    try {
+      await generarPDFSoloCliente(
+        registroComidas,
+        preciosPlatos,
+        clienteSel,
+        fechaCliente,
+        tipoSel
+      );
+      onNotify('Ficha diaria para cliente generada en PDF.', 'success');
+    } catch {
+      onNotify('No se pudo generar el reporte PDF para el cliente.', 'error');
+    } finally {
+      setLoadingCliente(false);
+    }
   };
 
-  const handlePdfInterno = () => {
-    generarPDFConsolidadoInterno(
-      registroComidas,
-      consumosDiarios,
-      preciosPlatos,
-      fechaInterno
-    );
-    onNotify('Reporte interno consolidado generado en PDF.', 'success');
+  const handlePdfInterno = async () => {
+    setLoadingInterno(true);
+    try {
+      await generarPDFConsolidadoInterno(
+        registroComidas,
+        consumosDiarios,
+        preciosPlatos,
+        fechaInterno
+      );
+      onNotify('Reporte interno consolidado generado en PDF.', 'success');
+    } catch {
+      onNotify('No se pudo generar el reporte interno PDF.', 'error');
+    } finally {
+      setLoadingInterno(false);
+    }
   };
 
   return (
@@ -143,10 +159,19 @@ export const PdfReportesSection: React.FC<PdfReportesSectionProps> = ({
           <button
             type="button"
             onClick={handlePdfCliente}
-            className="mt-6 flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-[#8B1E3F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#68132D] transition-colors"
+            disabled={loadingCliente}
+            className="mt-6 flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-[#8B1E3F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#68132D] transition-colors disabled:opacity-60"
           >
-            <FileDown className="h-4 w-4" />
-            <span>Descargar Ficha para Cliente (PDF)</span>
+            {loadingCliente ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <FileDown className="h-4 w-4" />
+            )}
+            <span>
+              {loadingCliente
+                ? 'Generando PDF...'
+                : 'Descargar Ficha para Cliente (PDF)'}
+            </span>
           </button>
         </div>
 
@@ -187,10 +212,19 @@ export const PdfReportesSection: React.FC<PdfReportesSectionProps> = ({
           <button
             type="button"
             onClick={handlePdfInterno}
-            className="mt-6 flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-sm font-bold text-[#4A0E20] hover:bg-[#C39E2B] transition-colors"
+            disabled={loadingInterno}
+            className="mt-6 flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-sm font-bold text-[#4A0E20] hover:bg-[#C39E2B] transition-colors disabled:opacity-60"
           >
-            <FileDown className="h-4 w-4" />
-            <span>Descargar Reporte Interno (PDF)</span>
+            {loadingInterno ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <FileDown className="h-4 w-4" />
+            )}
+            <span>
+              {loadingInterno
+                ? 'Generando PDF...'
+                : 'Descargar Reporte Interno (PDF)'}
+            </span>
           </button>
         </div>
       </div>

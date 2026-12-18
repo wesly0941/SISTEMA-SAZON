@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import {
   FileSpreadsheet,
   Edit3,
@@ -8,6 +8,7 @@ import {
   X,
   Save,
   Loader2,
+  Search,
 } from 'lucide-react';
 import {
   Client,
@@ -49,6 +50,14 @@ interface ReportesCocinaSectionProps {
   onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
   clients,
   preciosPlatos,
@@ -67,6 +76,8 @@ export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
   const [filtroCliente, setFiltroCliente] = useState('');
   const [desde, setDesde] = useState(today);
   const [hasta, setHasta] = useState(today);
+  const [searchText, setSearchText] = useState('');
+  const deferredSearch = useDeferredValue(searchText);
   const [fechaGastos, setFechaGastos] = useState(today);
 
   // Edit Dish Modal State
@@ -87,36 +98,51 @@ export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
   const [editGastoCant, setEditGastoCant] = useState('');
   const [savingGasto, setSavingGasto] = useState(false);
 
-  const filtrados = registroComidas.filter((item) => {
-    const fechaItem =
-      item.fecha_limpia ||
-      (item.fecha_full ? String(item.fecha_full).substring(0, 10) : '');
-    const matchCliente = !filtroCliente || item.cliente === filtroCliente;
-    const matchDesde = !desde || fechaItem >= desde;
-    const matchHasta = !hasta || fechaItem <= hasta;
-    return matchCliente && matchDesde && matchHasta;
-  });
+  const filtrados = useMemo(() => {
+    const q = normalizeSearch(deferredSearch);
+    return registroComidas.filter((item) => {
+      const fechaItem =
+        item.fecha_limpia ||
+        (item.fecha_full ? String(item.fecha_full).substring(0, 10) : '');
+      const matchCliente = !filtroCliente || item.cliente === filtroCliente;
+      const matchDesde = !desde || fechaItem >= desde;
+      const matchHasta = !hasta || fechaItem <= hasta;
+      if (!matchCliente || !matchDesde || !matchHasta) return false;
+      if (!q) return true;
+      return (
+        normalizeSearch(item.nombre).includes(q) ||
+        normalizeSearch(item.tipo).includes(q) ||
+        normalizeSearch(item.cliente).includes(q)
+      );
+    });
+  }, [registroComidas, filtroCliente, desde, hasta, deferredSearch]);
 
   // Accumulated Manager Summary
-  const acumuladoMap: Record<
-    string,
-    { cliente: string; tipo: string; totalCantidad: number }
-  > = {};
-  filtrados.forEach((item) => {
-    const clave = `${item.cliente}___${item.tipo}`;
-    if (!acumuladoMap[clave]) {
-      acumuladoMap[clave] = {
-        cliente: item.cliente,
-        tipo: item.tipo,
-        totalCantidad: 0,
-      };
-    }
-    acumuladoMap[clave].totalCantidad += Number(item.cantidad) || 0;
-  });
-  const gruposAcumulados = Object.values(acumuladoMap);
+  const gruposAcumulados = useMemo(() => {
+    const acumuladoMap: Record<
+      string,
+      { cliente: string; tipo: string; totalCantidad: number }
+    > = {};
+    filtrados.forEach((item) => {
+      const clave = `${item.cliente}___${item.tipo}`;
+      if (!acumuladoMap[clave]) {
+        acumuladoMap[clave] = {
+          cliente: item.cliente,
+          tipo: item.tipo,
+          totalCantidad: 0,
+        };
+      }
+      acumuladoMap[clave].totalCantidad += Number(item.cantidad) || 0;
+    });
+    return Object.values(acumuladoMap);
+  }, [filtrados]);
 
-  const consumosFecha = consumosDiarios.filter(
-    (c) => (c.fecha_limpia || String(c.fecha).substring(0, 10)) === fechaGastos
+  const consumosFecha = useMemo(
+    () =>
+      consumosDiarios.filter(
+        (c) => (c.fecha_limpia || String(c.fecha).substring(0, 10)) === fechaGastos
+      ),
+    [consumosDiarios, fechaGastos]
   );
 
   const openEditDish = (dish: ServedDish) => {
@@ -356,10 +382,21 @@ export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
 
       {/* 2. Detailed Daily Records */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="border-b border-slate-200 px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <h2 className="font-display text-base font-bold text-slate-900">
             Detalle de Registros y Fotos ({filtrados.length})
           </h2>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Buscar plato, tipo o cliente..."
+              aria-label="Buscar plato, tipo o cliente"
+              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#8B1E3F] focus:outline-none focus:ring-2 focus:ring-[#8B1E3F]/15"
+            />
+          </div>
         </div>
 
         {filtrados.length === 0 ? (
@@ -377,10 +414,11 @@ export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
                   <div key={item.id} className="p-4 space-y-3">
                     <div className="flex items-start gap-3">
                       <DishThumbnail
+                        dishId={item.id}
                         src={item.foto_url}
                         alt={item.nombre}
                         sizeClass="h-14 w-14"
-                        onClick={() => onPreviewPhoto(item.foto_url)}
+                        onClick={(url) => onPreviewPhoto(url)}
                       />
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-sm text-slate-900">
@@ -487,9 +525,10 @@ export const ReportesCocinaSection: React.FC<ReportesCocinaSectionProps> = ({
                         </td>
                         <td className="px-4 py-3">
                           <DishThumbnail
+                            dishId={item.id}
                             src={item.foto_url}
                             alt={item.nombre}
-                            onClick={() => onPreviewPhoto(item.foto_url)}
+                            onClick={(url) => onPreviewPhoto(url)}
                           />
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-900">

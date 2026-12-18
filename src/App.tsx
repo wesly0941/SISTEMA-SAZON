@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { db } from './lib/supabase';
+import { getCachedDishPhoto } from './lib/dishPhotos';
 import {
   ActiveSection,
   AttendanceRecord,
@@ -41,6 +42,16 @@ const DEFAULT_PRICES: Record<string, number> = {
   Sopa: 2.0,
   Postre: 1.5,
 };
+
+const AUTO_SYNC_INTERVAL_MS = 30_000;
+
+function getCurrentTimeLabel(): string {
+  return new Date().toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
 
 interface ConfirmState {
   open: boolean;
@@ -88,6 +99,12 @@ export default function App() {
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [autoSyncing, setAutoSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+
+  const syncInFlightRef = useRef(false);
+  const lastSyncTimestampRef = useRef(0);
+  const lastHashRef = useRef<Record<string, string>>({});
 
   const [usuariosSistema, setUsuariosSistema] = useState<SystemUser[]>([]);
   const [clientes, setClientes] = useState<Client[]>([]);
@@ -132,86 +149,126 @@ export default function App() {
   };
 
   // =========================================================================
-  // SUPABASE LOADERS
+  // SUPABASE LOADERS (OPTIMIZED PROJECTIONS + DIFF-GUARDED STATE)
   // =========================================================================
+  const applyIfChanged = useCallback(
+    <T,>(key: string, value: T, setter: (next: T) => void) => {
+      const signature = JSON.stringify(value);
+      if (lastHashRef.current[key] !== signature) {
+        lastHashRef.current[key] = signature;
+        setter(value);
+      }
+    },
+    []
+  );
+
   const cargarUsuariosBD = useCallback(async () => {
-    const { data, error } = await db.from('usuarios').select('*');
-    if (!error && data) setUsuariosSistema(data as SystemUser[]);
-  }, []);
+    const { data, error } = await db
+      .from('usuarios')
+      .select('id, usuario, password, rol');
+    if (!error && data) {
+      applyIfChanged('usuarios', data as SystemUser[], setUsuariosSistema);
+    }
+  }, [applyIfChanged]);
 
   const cargarClientesBD = useCallback(async () => {
-    const { data, error } = await db.from('clientes').select('*');
-    if (!error && data) setClientes(data as Client[]);
-  }, []);
-
-  const cargarBienesClientesBD = useCallback(async () => {
-    try {
-      const { data, error } = await db
-        .from('bienes_clientes')
-        .select('*')
-        .order('id', { ascending: false });
-      if (!error && data) setBienesClientes(data as ClientAsset[]);
-    } catch {
-      // Table may not exist yet
+    const { data, error } = await db
+      .from('clientes')
+      .select('id, nombre, clave_portal');
+    if (!error && data) {
+      applyIfChanged('clientes', data as Client[], setClientes);
     }
-  }, []);
+  }, [applyIfChanged]);
+
+  const cargarBienesClientesBD = useCallback(
+    async (clienteFilter?: string) => {
+      try {
+        let query = db
+          .from('bienes_clientes')
+          .select('*')
+          .order('id', { ascending: false });
+        if (clienteFilter) {
+          query = query.eq('cliente', clienteFilter);
+        }
+        const { data, error } = await query;
+        if (!error && data) {
+          applyIfChanged(
+            `bienes_${clienteFilter || 'all'}`,
+            data as ClientAsset[],
+            setBienesClientes
+          );
+        }
+      } catch {
+        // Table may not exist yet
+      }
+    },
+    [applyIfChanged]
+  );
 
   const cargarInventarioBD = useCallback(async () => {
-    const { data, error } = await db.from('productos').select('*');
+    const { data, error } = await db
+      .from('productos')
+      .select('id, rubro, nombre, unidad, stock, stock_min');
     if (!error && data) {
-      setInventario(
-        data.map((i) => ({
-          id: i.id,
-          rubro: i.rubro,
-          producto: i.nombre,
-          unidad: i.unidad,
-          stock: parseFloat(i.stock),
-          stockMin: parseFloat(i.stock_min),
-        }))
-      );
+      const mapped = data.map((i) => ({
+        id: i.id,
+        rubro: i.rubro,
+        producto: i.nombre,
+        unidad: i.unidad,
+        stock: parseFloat(i.stock),
+        stockMin: parseFloat(i.stock_min),
+      }));
+      applyIfChanged('productos', mapped, setInventario);
     }
-  }, []);
+  }, [applyIfChanged]);
 
   const cargarPreciosPlatosBD = useCallback(async () => {
-    const { data, error } = await db.from('precios_platos').select('*');
+    const { data, error } = await db
+      .from('precios_platos')
+      .select('nombre, precio');
     if (!error && data && data.length > 0) {
       const next: Record<string, number> = {};
       data.forEach((p) => {
         next[p.nombre] = parseFloat(p.precio);
       });
-      setPreciosPlatos(next);
+      applyIfChanged('precios_platos', next, setPreciosPlatos);
     }
-  }, []);
+  }, [applyIfChanged]);
 
   const cargarEmpleadosBD = useCallback(async () => {
-    const { data, error } = await db.from('empleados').select('*');
+    const { data, error } = await db
+      .from('empleados')
+      .select('id, cedula, nombre, cargo, sueldo_mensual, banco, telefono');
     if (!error && data) {
-      setNomina(
-        data.map((e) => ({
-          id: e.id,
-          cedula: e.cedula,
-          nombre: e.nombre,
-          cargo: e.cargo,
-          sueldoMensual: parseFloat(e.sueldo_mensual),
-          banco: e.banco,
-          telefono: e.telefono,
-        }))
-      );
+      const mapped = data.map((e) => ({
+        id: e.id,
+        cedula: e.cedula,
+        nombre: e.nombre,
+        cargo: e.cargo,
+        sueldoMensual: parseFloat(e.sueldo_mensual),
+        banco: e.banco,
+        telefono: e.telefono,
+      }));
+      applyIfChanged('empleados', mapped, setNomina);
     }
-  }, []);
+  }, [applyIfChanged]);
 
   const cargarAsistenciasBD = useCallback(async () => {
     const { data, error } = await db
       .from('asistencias')
-      .select('*')
+      .select('id, cedula, fecha, presente')
       .limit(5000);
-    if (!error && data) setAsistencias(data as AttendanceRecord[]);
-  }, []);
+    if (!error && data) {
+      applyIfChanged('asistencias', data as AttendanceRecord[], setAsistencias);
+    }
+  }, [applyIfChanged]);
 
   const cargarPagosNominaBD = useCallback(async () => {
     const { data, error } = await db
       .from('pagos_nomina')
-      .select('*')
+      .select(
+        'id, clave_pago, cedula, mes, quincena, pagado, monto_usd, monto_bs, tasa_cambio, dias_pagados'
+      )
       .order('id', { ascending: false });
     if (!error && data) {
       const next: Record<string, PayrollPayment> = {};
@@ -229,76 +286,268 @@ export default function App() {
           diasPagados: parseInt(p.dias_pagados || 0, 10),
         };
       });
-      setPagosNomina(next);
+      applyIfChanged('pagos_nomina', next, setPagosNomina);
     }
-  }, []);
+  }, [applyIfChanged]);
 
-  const cargarComidasBD = useCallback(async () => {
-    const { data, error } = await db
-      .from('comidas_servidas')
-      .select('*')
-      .order('fecha_full', { ascending: false })
-      .limit(150);
-    if (!error && data) {
-      setRegistroComidas(
-        data.map((item) => ({
-          ...item,
-          fecha_limpia: item.fecha_full
-            ? String(item.fecha_full).substring(0, 10)
-            : '',
-        }))
-      );
-    }
-  }, []);
+  const cargarComidasBD = useCallback(
+    async (opts?: { silent?: boolean; clienteFilter?: string }) => {
+      let query = db
+        .from('comidas_servidas')
+        .select('id, fecha_full, hora, tipo, nombre, cliente, cantidad, pagado')
+        .order('fecha_full', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(2000);
+
+      if (opts?.clienteFilter) {
+        query = query.eq('cliente', opts.clienteFilter);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        console.error('Error al cargar comidas_servidas:', error);
+        if (!opts?.silent) {
+          notify('Error al sincronizar el registro de comidas servidas.', 'error');
+        }
+        return;
+      }
+      if (data) {
+        const key = `comidas_${opts?.clienteFilter || 'all'}`;
+        const signature = JSON.stringify(data);
+        if (lastHashRef.current[key] !== signature) {
+          lastHashRef.current[key] = signature;
+          setRegistroComidas(
+            data.map((item) => ({
+              ...item,
+              foto_url: getCachedDishPhoto(item.id) || '',
+              fecha_limpia: item.fecha_full
+                ? String(item.fecha_full).substring(0, 10)
+                : '',
+            }))
+          );
+        }
+      }
+    },
+    [notify]
+  );
 
   const cargarConsumosBD = useCallback(async () => {
     const { data, error } = await db
       .from('consumos_diarios')
-      .select('*')
-      .limit(5000);
+      .select('id, fecha, producto, rubro, cantidad, unidad')
+      .order('fecha', { ascending: false })
+      .limit(3000);
     if (!error && data) {
-      setConsumosDiarios(
-        data.map((c) => ({
-          ...c,
-          fecha_limpia: c.fecha ? String(c.fecha).substring(0, 10) : '',
-        }))
-      );
+      const mapped = data.map((c) => ({
+        ...c,
+        fecha_limpia: c.fecha ? String(c.fecha).substring(0, 10) : '',
+      }));
+      applyIfChanged('consumos_diarios', mapped, setConsumosDiarios);
     }
-  }, []);
+  }, [applyIfChanged]);
 
-  const cargarTodoDesdeSupabase = useCallback(async () => {
-    await Promise.allSettled([
-      cargarUsuariosBD(),
-      cargarClientesBD(),
-      cargarBienesClientesBD(),
-      cargarInventarioBD(),
-      cargarPreciosPlatosBD(),
-      cargarEmpleadosBD(),
-      cargarAsistenciasBD(),
-      cargarPagosNominaBD(),
-      cargarComidasBD(),
-      cargarConsumosBD(),
-    ]);
-  }, [
-    cargarUsuariosBD,
-    cargarClientesBD,
-    cargarBienesClientesBD,
-    cargarInventarioBD,
-    cargarPreciosPlatosBD,
-    cargarEmpleadosBD,
-    cargarAsistenciasBD,
-    cargarPagosNominaBD,
-    cargarComidasBD,
-    cargarConsumosBD,
-  ]);
+  const cargarDatosPorRol = useCallback(
+    async (user: CurrentUser | null, silent = false, force = false) => {
+      if (syncInFlightRef.current && !force) return;
+      syncInFlightRef.current = true;
+      try {
+        if (!user) {
+          // Login screen only needs users & clients for fast startup
+          await Promise.allSettled([cargarUsuariosBD(), cargarClientesBD()]);
+        } else if (user.role === 'cliente') {
+          await Promise.allSettled([
+            cargarComidasBD({ silent, clienteFilter: user.nombre }),
+            cargarPreciosPlatosBD(),
+            cargarBienesClientesBD(user.nombre),
+          ]);
+        } else if (user.role === 'cocina') {
+          await Promise.allSettled([
+            cargarClientesBD(),
+            cargarPreciosPlatosBD(),
+            cargarComidasBD({ silent }),
+            cargarInventarioBD(),
+            cargarConsumosBD(),
+            cargarEmpleadosBD(),
+            cargarAsistenciasBD(),
+          ]);
+        } else {
+          await Promise.allSettled([
+            cargarUsuariosBD(),
+            cargarClientesBD(),
+            cargarBienesClientesBD(),
+            cargarInventarioBD(),
+            cargarPreciosPlatosBD(),
+            cargarEmpleadosBD(),
+            cargarAsistenciasBD(),
+            cargarPagosNominaBD(),
+            cargarComidasBD({ silent }),
+            cargarConsumosBD(),
+          ]);
+        }
+        lastSyncTimestampRef.current = Date.now();
+        setLastSyncedAt(getCurrentTimeLabel());
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    },
+    [
+      cargarUsuariosBD,
+      cargarClientesBD,
+      cargarBienesClientesBD,
+      cargarInventarioBD,
+      cargarPreciosPlatosBD,
+      cargarEmpleadosBD,
+      cargarAsistenciasBD,
+      cargarPagosNominaBD,
+      cargarComidasBD,
+      cargarConsumosBD,
+    ]
+  );
 
+  const sincronizarSeccionActiva = useCallback(
+    async (user: CurrentUser, section: ActiveSection) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      setAutoSyncing(true);
+      try {
+        const tasks: Array<Promise<void>> = [];
+
+        if (user.role === 'cliente') {
+          if (section === 'secPortalClienteBienes') {
+            tasks.push(cargarBienesClientesBD(user.nombre));
+          } else {
+            tasks.push(
+              cargarComidasBD({ silent: true, clienteFilter: user.nombre }),
+              cargarPreciosPlatosBD()
+            );
+          }
+        } else {
+          switch (section) {
+            case 'secComidas':
+            case 'secDiarioCocina':
+              tasks.push(
+                cargarComidasBD({ silent: true }),
+                cargarClientesBD(),
+                cargarPreciosPlatosBD()
+              );
+              break;
+            case 'secInsumosCocina':
+              tasks.push(cargarInventarioBD(), cargarConsumosBD());
+              break;
+            case 'secNominaCocina':
+              tasks.push(cargarEmpleadosBD(), cargarAsistenciasBD());
+              break;
+            case 'secDashboardSup':
+              tasks.push(
+                cargarComidasBD({ silent: true }),
+                cargarInventarioBD(),
+                cargarConsumosBD(),
+                cargarAsistenciasBD(),
+                cargarEmpleadosBD(),
+                cargarClientesBD(),
+                cargarPreciosPlatosBD()
+              );
+              break;
+            case 'secReportesCocina':
+            case 'secPdfReportes':
+              tasks.push(
+                cargarComidasBD({ silent: true }),
+                cargarConsumosBD(),
+                cargarInventarioBD(),
+                cargarPreciosPlatosBD(),
+                cargarClientesBD()
+              );
+              break;
+            case 'secInventarioSup':
+              tasks.push(cargarInventarioBD());
+              break;
+            case 'secNominaSup':
+              tasks.push(
+                cargarEmpleadosBD(),
+                cargarAsistenciasBD(),
+                cargarPagosNominaBD()
+              );
+              break;
+            case 'secClientesSup':
+              tasks.push(cargarClientesBD());
+              break;
+            case 'secBienesSup':
+              tasks.push(cargarBienesClientesBD(), cargarClientesBD());
+              break;
+            case 'secPreciosPlatos':
+              tasks.push(cargarPreciosPlatosBD());
+              break;
+            case 'secUsuariosSup':
+              tasks.push(cargarUsuariosBD());
+              break;
+            default:
+              tasks.push(cargarComidasBD({ silent: true }));
+              break;
+          }
+        }
+
+        await Promise.allSettled(tasks);
+        lastSyncTimestampRef.current = Date.now();
+        setLastSyncedAt(getCurrentTimeLabel());
+      } finally {
+        syncInFlightRef.current = false;
+        setAutoSyncing(false);
+      }
+    },
+    [
+      cargarUsuariosBD,
+      cargarClientesBD,
+      cargarBienesClientesBD,
+      cargarInventarioBD,
+      cargarPreciosPlatosBD,
+      cargarEmpleadosBD,
+      cargarAsistenciasBD,
+      cargarPagosNominaBD,
+      cargarComidasBD,
+      cargarConsumosBD,
+    ]
+  );
+
+  // Initial load & reload on login/role change
   useEffect(() => {
-    cargarTodoDesdeSupabase().finally(() => setLoadingInitial(false));
-  }, [cargarTodoDesdeSupabase]);
+    let active = true;
+    cargarDatosPorRol(currentUser, false, true).finally(() => {
+      if (active) setLoadingInitial(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUser, cargarDatosPorRol]);
+
+  // Automatic 30-second database polling (pauses when tab is hidden)
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void sincronizarSeccionActiva(currentUser, activeSection);
+      }
+    }, AUTO_SYNC_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncTimestampRef.current >= AUTO_SYNC_INTERVAL_MS
+      ) {
+        void sincronizarSeccionActiva(currentUser, activeSection);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [currentUser, activeSection, sincronizarSeccionActiva]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await cargarTodoDesdeSupabase();
+    await cargarDatosPorRol(currentUser, false, true);
     setRefreshing(false);
     notify('Datos sincronizados con el servidor.', 'info');
   };
@@ -344,6 +593,7 @@ export default function App() {
 
   const handleLogout = () => {
     sessionStorage.removeItem('sh_current_user');
+    lastHashRef.current = {};
     setCurrentUser(null);
   };
 
@@ -1046,6 +1296,8 @@ export default function App() {
           onLogout={handleLogout}
           onRefresh={handleRefresh}
           refreshing={refreshing}
+          autoSyncing={autoSyncing}
+          lastSyncedAt={lastSyncedAt}
         >
           {/* Kitchen Sections */}
           {activeSection === 'secComidas' && (

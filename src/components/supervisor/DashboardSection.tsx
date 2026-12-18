@@ -519,10 +519,11 @@ export const DashboardSection: React.FC<DashboardSectionProps> = ({
                     className="flex items-center gap-3.5 px-5 sm:px-6 py-3.5 hover:bg-slate-50/70 transition-colors"
                   >
                     <DishThumbnail
+                      dishId={dish.id}
                       src={dish.foto_url}
                       alt={dish.nombre}
                       sizeClass="h-12 w-12"
-                      onClick={() => onPreviewPhoto(dish.foto_url)}
+                      onClick={(url) => onPreviewPhoto(url)}
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-sm text-slate-900 truncate">

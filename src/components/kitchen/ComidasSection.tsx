@@ -57,7 +57,7 @@ export const ComidasSection: React.FC<ComidasSectionProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 800, 0.78);
+      const compressed = await compressImageFile(file, 640, 0.72);
       setFotoDataUrl(compressed);
     } catch {
       onNotify('No se pudo procesar la fotografía seleccionada.', 'error');
@@ -312,10 +312,11 @@ export const ComidasSection: React.FC<ComidasSectionProps> = ({
                 {comidasFecha.map((item) => (
                   <div key={item.id} className="flex items-center gap-3.5 p-4">
                     <DishThumbnail
+                      dishId={item.id}
                       src={item.foto_url}
                       alt={item.nombre}
                       sizeClass="h-14 w-14"
-                      onClick={() => onPreviewPhoto(item.foto_url)}
+                      onClick={(url) => onPreviewPhoto(url)}
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-sm text-slate-900 truncate">
@@ -354,9 +355,10 @@ export const ComidasSection: React.FC<ComidasSectionProps> = ({
                       <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="px-4 py-3">
                           <DishThumbnail
+                            dishId={item.id}
                             src={item.foto_url}
                             alt={item.nombre}
-                            onClick={() => onPreviewPhoto(item.foto_url)}
+                            onClick={(url) => onPreviewPhoto(url)}
                           />
                         </td>
                         <td className="px-4 py-3">

@@ -195,10 +195,11 @@ export const PortalDeudaSection: React.FC<PortalDeudaSectionProps> = ({
                 return (
                   <div key={item.id} className="p-4 flex items-start gap-3">
                     <DishThumbnail
+                      dishId={item.id}
                       src={item.foto_url}
                       alt={item.nombre}
                       sizeClass="h-14 w-14"
-                      onClick={() => onPreviewPhoto(item.foto_url)}
+                      onClick={(url) => onPreviewPhoto(url)}
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-sm text-slate-900">
@@ -271,9 +272,10 @@ export const PortalDeudaSection: React.FC<PortalDeudaSectionProps> = ({
                         </td>
                         <td className="px-4 py-3">
                           <DishThumbnail
+                            dishId={item.id}
                             src={item.foto_url}
                             alt={item.nombre}
-                            onClick={() => onPreviewPhoto(item.foto_url)}
+                            onClick={(url) => onPreviewPhoto(url)}
                           />
                         </td>
                         <td className="px-4 py-3 text-slate-700">{item.tipo}</td>
