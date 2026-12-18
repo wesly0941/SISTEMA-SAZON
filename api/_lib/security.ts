@@ -471,19 +471,20 @@ export async function clearRateLimit(rateKey: string): Promise<void> {
 }
 
 export function parseJsonBody(req: ApiRequest): Record<string, unknown> {
-  if (!req.body) return {};
-  if (typeof req.body === 'object' && !Array.isArray(req.body)) {
-    return req.body as Record<string, unknown>;
-  }
-  if (typeof req.body === 'string') {
-    try {
-      const parsed = JSON.parse(req.body);
+  try {
+    const raw = req.body;
+    if (!raw) return {};
+    if (typeof raw === 'object' && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+    if (typeof raw === 'string') {
+      const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as Record<string, unknown>;
       }
-    } catch {
-      return {};
     }
+  } catch {
+    return {};
   }
   return {};
 }
