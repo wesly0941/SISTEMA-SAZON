@@ -2,6 +2,12 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { ApiError, apiGet, apiPost } from './lib/api';
 import { clearDishPhotoCache, getCachedDishPhoto } from './lib/dishPhotos';
 import {
+  EffectiveTheme,
+  ThemeMode,
+  isValidThemeMode,
+  resolveEffectiveTheme,
+} from './lib/themes';
+import {
   ActiveSection,
   AttendanceRecord,
   Client,
@@ -34,8 +40,10 @@ import { PreciosSection } from './components/supervisor/PreciosSection';
 import { ReportesCocinaSection } from './components/supervisor/ReportesCocinaSection';
 import { PdfReportesSection } from './components/supervisor/PdfReportesSection';
 import { NominaSection } from './components/supervisor/NominaSection';
+import { AparienciaSection } from './components/supervisor/AparienciaSection';
 import { PortalDeudaSection } from './components/client/PortalDeudaSection';
 import { PortalBienesSection } from './components/client/PortalBienesSection';
+import { ThemeAtmosphere } from './components/ui/ThemeAtmosphere';
 
 const DEFAULT_PRICES: Record<string, number> = {
   Ejecutivo: 3.5,
@@ -63,6 +71,7 @@ const ROLE_ALLOWED_SECTIONS: Record<UserRole, ActiveSection[]> = {
     'secBienesSup',
     'secPreciosPlatos',
     'secUsuariosSup',
+    'secAparienciaSup',
   ],
   cliente: ['secPortalClienteDeuda', 'secPortalClienteBienes'],
 };
@@ -93,6 +102,7 @@ interface DataPayload {
   registroComidas?: ServedDish[];
   consumosDiarios?: DailyConsumption[];
   tasaCambio?: number;
+  themeMode?: ThemeMode;
 }
 
 interface ConfirmState {
@@ -109,6 +119,8 @@ export default function App() {
   const [activeSection, setActiveSection] =
     useState<ActiveSection>('secComidas');
   const [tasaCambio, setTasaCambio] = useState<number>(36.5);
+  const [themeMode, setThemeMode] = useState<ThemeMode>('auto');
+  const [previewTheme, setPreviewTheme] = useState<EffectiveTheme | null>(null);
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -238,6 +250,9 @@ export default function App() {
       if (typeof data.tasaCambio === 'number' && data.tasaCambio > 0) {
         setTasaCambio(data.tasaCambio);
       }
+      if (isValidThemeMode(data.themeMode)) {
+        setThemeMode(data.themeMode);
+      }
     },
     [applyIfChanged]
   );
@@ -298,11 +313,16 @@ export default function App() {
 
     (async () => {
       try {
-        const res = await apiGet<{ user: CurrentUser | null; clients: Client[] }>(
-          '/api/auth'
-        );
+        const res = await apiGet<{
+          user: CurrentUser | null;
+          clients: Client[];
+          themeMode?: ThemeMode;
+        }>('/api/auth');
         if (!active) return;
         setClientes(res.clients || []);
+        if (isValidThemeMode(res.themeMode)) {
+          setThemeMode(res.themeMode);
+        }
         if (res.user) {
           setCurrentUser(res.user);
           setActiveSection(defaultSectionForRole(res.user.role));
@@ -363,6 +383,21 @@ export default function App() {
     };
   }, [currentUser, activeSection, syncData]);
 
+  // Apply global effective theme (or local supervisor preview) to <html>
+  const effectiveTheme = resolveEffectiveTheme(themeMode);
+  const displayTheme: EffectiveTheme = previewTheme || effectiveTheme;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = displayTheme;
+  }, [displayTheme]);
+
+  // Clear temporary local preview if supervisor leaves the Theme Studio
+  useEffect(() => {
+    if (activeSection !== 'secAparienciaSup' && previewTheme !== null) {
+      setPreviewTheme(null);
+    }
+  }, [activeSection, previewTheme]);
+
   const handleSelectSection = useCallback(
     (section: ActiveSection) => {
       if (!currentUser) return;
@@ -405,6 +440,23 @@ export default function App() {
     },
     [handleSessionExpired, notify]
   );
+
+  const handleSaveThemeMode = async (mode: ThemeMode): Promise<boolean> => {
+    const res = await runAction<{ ok: boolean; themeMode: ThemeMode }>(
+      'update_theme',
+      { themeMode: mode }
+    );
+    if (!res) return false;
+    setThemeMode(res.themeMode);
+    setPreviewTheme(null);
+    notify(
+      mode === 'auto'
+        ? 'Modo automático por calendario activado para todo el sistema.'
+        : 'Diseño aplicado globalmente para Supervisor, Cocina y Clientes.',
+      'success'
+    );
+    return true;
+  };
 
   // =========================================================================
   // AUTH HANDLERS (SERVER-SIDE VERIFIED + HTTPONLY COOKIE)
@@ -455,6 +507,7 @@ export default function App() {
     } catch {
       // ignore logout network error
     }
+    setPreviewTheme(null);
     clearPrivateState();
     setCurrentUser(null);
     try {
@@ -958,10 +1011,12 @@ export default function App() {
   // =========================================================================
   return (
     <>
+      <ThemeAtmosphere theme={displayTheme} />
       {!currentUser ? (
         <LoginView
           clients={clientes}
           loadingData={loadingInitial}
+          activeTheme={displayTheme}
           onLoginInternal={handleLoginInternal}
           onLoginClient={handleLoginClient}
         />
@@ -975,6 +1030,7 @@ export default function App() {
           refreshing={refreshing}
           autoSyncing={autoSyncing}
           lastSyncedAt={lastSyncedAt}
+          activeTheme={displayTheme}
         >
           {/* Kitchen Sections */}
           {currentUser.role === 'cocina' && activeSection === 'secComidas' && (
@@ -1125,6 +1181,16 @@ export default function App() {
                 onPayPeriod={handlePayPeriod}
                 onRevertPayment={handleRevertPayment}
                 onNotify={notify}
+              />
+            )}
+
+          {currentUser.role === 'supervisor' &&
+            activeSection === 'secAparienciaSup' && (
+              <AparienciaSection
+                themeMode={themeMode}
+                previewTheme={previewTheme}
+                onSetPreviewTheme={setPreviewTheme}
+                onSaveThemeMode={handleSaveThemeMode}
               />
             )}
 

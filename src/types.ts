@@ -116,5 +116,6 @@ export type ActiveSection =
   | 'secReportesCocina'
   | 'secPdfReportes'
   | 'secNominaSup'
+  | 'secAparienciaSup'
   | 'secPortalClienteDeuda'
   | 'secPortalClienteBienes';

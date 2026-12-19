@@ -36,11 +36,32 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const session = getSession(req);
-      // Only return public client names (id + nombre) for the Client Portal dropdown — never keys
-      const { data: clientsData } = await admin
-        .from('clientes')
-        .select('id, nombre')
-        .order('nombre', { ascending: true });
+      // Only return public client names (id + nombre) + global UI theme mode — never keys
+      const [{ data: clientsData }, { data: themeRow }] = await Promise.all([
+        admin
+          .from('clientes')
+          .select('id, nombre')
+          .order('nombre', { ascending: true }),
+        admin
+          .from('app_config')
+          .select('value')
+          .eq('key', 'app_theme')
+          .maybeSingle(),
+      ]);
+
+      const allowedThemes = [
+        'auto',
+        'normal',
+        'dark',
+        'navidad',
+        'halloween',
+        'san_valentin',
+        'carnaval',
+      ];
+      const themeMode =
+        themeRow?.value && allowedThemes.includes(themeRow.value)
+          ? themeRow.value
+          : 'auto';
 
       res.status(200).json({
         user: session
@@ -50,6 +71,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           id: c.id,
           nombre: c.nombre,
         })),
+        themeMode,
       });
       return;
     }

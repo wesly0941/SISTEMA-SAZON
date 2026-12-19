@@ -9,12 +9,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Client } from '../types';
+import { EffectiveTheme, THEME_DEFINITIONS } from '../lib/themes';
 import { BrandLogo } from './ui/BrandLogo';
 import { LOGIN_HERO_IMAGE } from '../utils/format';
 
 interface LoginViewProps {
   clients: Client[];
   loadingData: boolean;
+  activeTheme?: EffectiveTheme;
   onLoginInternal: (username: string, password: string) => Promise<void>;
   onLoginClient: (clientName: string, accessKey: string) => Promise<void>;
 }
@@ -22,9 +24,11 @@ interface LoginViewProps {
 export const LoginView: React.FC<LoginViewProps> = ({
   clients,
   loadingData,
+  activeTheme = 'normal',
   onLoginInternal,
   onLoginClient,
 }) => {
+  const themeDef = THEME_DEFINITIONS[activeTheme];
   const [mode, setMode] = useState<'admin' | 'cliente'>('admin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -123,9 +127,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="flex-1 flex flex-col justify-center px-4 py-6 sm:px-10 lg:px-12">
           <div className="mx-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
             <div className="hidden lg:block">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#8B1E3F] mb-2">
-                <ShieldCheck className="h-4 w-4" />
-                <span>Acceso Autorizado</span>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#8B1E3F]">
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Acceso Autorizado</span>
+                </div>
+                {activeTheme !== 'normal' && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                    <span>{themeDef.emoji}</span>
+                    <span>{themeDef.shortLabel}</span>
+                  </span>
+                )}
               </div>
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
                 Iniciar Sesión

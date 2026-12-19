@@ -373,23 +373,45 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       );
     }
 
-    if (requestedTables.has('app_config') && session.role === 'supervisor') {
-      tasks.push(
-        (async () => {
-          const { data, error } = await admin
-            .from('app_config')
-            .select('value')
-            .eq('key', 'tasa_cambio')
-            .maybeSingle();
-          if (!error && data?.value) {
-            const parsed = parseFloat(data.value);
-            if (Number.isFinite(parsed) && parsed > 0) {
-              payload.tasaCambio = parsed;
+    // Always sync global UI theme for all roles (propagates Supervisor theme changes within 30s)
+    tasks.push(
+      (async () => {
+        const keys =
+          requestedTables.has('app_config') && session.role === 'supervisor'
+            ? ['app_theme', 'tasa_cambio']
+            : ['app_theme'];
+        const { data, error } = await admin
+          .from('app_config')
+          .select('key, value')
+          .in('key', keys);
+        if (!error && data) {
+          const allowedThemes = [
+            'auto',
+            'normal',
+            'dark',
+            'navidad',
+            'halloween',
+            'san_valentin',
+            'carnaval',
+          ];
+          for (const row of data) {
+            if (row.key === 'app_theme' && allowedThemes.includes(row.value)) {
+              payload.themeMode = row.value;
+            }
+            if (
+              row.key === 'tasa_cambio' &&
+              session.role === 'supervisor' &&
+              row.value
+            ) {
+              const parsed = parseFloat(row.value);
+              if (Number.isFinite(parsed) && parsed > 0) {
+                payload.tasaCambio = parsed;
+              }
             }
           }
-        })()
-      );
-    }
+        }
+      })()
+    );
 
     await Promise.allSettled(tasks);
     res.status(200).json(payload);

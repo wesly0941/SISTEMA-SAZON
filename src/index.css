@@ -10,10 +10,147 @@
   --color-gold-soft: #FBF6E6;
 }
 
+:root {
+  --theme-primary: #8B1E3F;
+  --theme-primary-hover: #68132D;
+  --theme-primary-text: #8B1E3F;
+  --theme-accent: #D4AF37;
+  --theme-accent-hover: #C39E2B;
+  --theme-accent-fg: #4A0E20;
+  --theme-hero-from: #68132D;
+  --theme-hero-via: #8B1E3F;
+  --theme-hero-to: #4A0E20;
+  --theme-page-bg: #F8FAFC;
+  --theme-surface: #FFFFFF;
+  --theme-header-bg: rgba(255, 255, 255, 0.95);
+  --theme-surface-alt: #F8FAFC;
+  --theme-border: #E2E8F0;
+  --theme-input-bg: #FFFFFF;
+  --theme-stripe: none;
+}
+
+/* =========================================================================
+   MODO OSCURO ELEGANTE
+   ========================================================================= */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --theme-primary: #C02657;
+  --theme-primary-hover: #9F1D47;
+  --theme-primary-text: #FB7185;
+  --theme-accent: #E5C158;
+  --theme-accent-hover: #D4AF37;
+  --theme-accent-fg: #1E1305;
+  --theme-hero-from: #2A0C1B;
+  --theme-hero-via: #5B1633;
+  --theme-hero-to: #111827;
+  --theme-page-bg: #0B1120;
+  --theme-surface: #131C31;
+  --theme-header-bg: rgba(15, 23, 42, 0.94);
+  --theme-surface-alt: #1A2540;
+  --theme-border: #253452;
+  --theme-input-bg: #0F172A;
+  --theme-stripe: linear-gradient(90deg, #C02657, #E5C158, #C02657);
+}
+
+/* =========================================================================
+   NAVIDAD FESTIVA (1 Dic - 6 Ene)
+   ========================================================================= */
+html[data-theme="navidad"] {
+  --theme-primary: #B91C1C;
+  --theme-primary-hover: #991B1B;
+  --theme-primary-text: #B91C1C;
+  --theme-accent: #15803D;
+  --theme-accent-hover: #166534;
+  --theme-accent-fg: #FFFFFF;
+  --theme-hero-from: #7F1D1D;
+  --theme-hero-via: #B91C1C;
+  --theme-hero-to: #14532D;
+  --theme-page-bg: #FBF8F3;
+  --theme-surface: #FFFFFF;
+  --theme-header-bg: rgba(255, 253, 249, 0.95);
+  --theme-surface-alt: #FEF6EE;
+  --theme-border: #EDD9C4;
+  --theme-input-bg: #FFFFFF;
+  --theme-stripe: linear-gradient(90deg, #B91C1C 0%, #D4AF37 35%, #15803D 70%, #B91C1C 100%);
+}
+
+/* =========================================================================
+   NOCHE DE HALLOWEEN (20 Oct - 2 Nov)
+   ========================================================================= */
+html[data-theme="halloween"] {
+  color-scheme: dark;
+  --theme-primary: #EA580C;
+  --theme-primary-hover: #C2410C;
+  --theme-primary-text: #FB923C;
+  --theme-accent: #9333EA;
+  --theme-accent-hover: #7E22CE;
+  --theme-accent-fg: #FFFFFF;
+  --theme-hero-from: #2E1065;
+  --theme-hero-via: #581C87;
+  --theme-hero-to: #9A3412;
+  --theme-page-bg: #110C1D;
+  --theme-surface: #1B142E;
+  --theme-header-bg: rgba(20, 14, 34, 0.94);
+  --theme-surface-alt: #241B3D;
+  --theme-border: #36285A;
+  --theme-input-bg: #140F24;
+  --theme-stripe: linear-gradient(90deg, #EA580C 0%, #9333EA 50%, #F59E0B 100%);
+}
+
+/* =========================================================================
+   DÍA DE LOS ENAMORADOS / SAN VALENTÍN (7 Feb - 16 Feb)
+   ========================================================================= */
+html[data-theme="san_valentin"] {
+  --theme-primary: #E11D48;
+  --theme-primary-hover: #BE123C;
+  --theme-primary-text: #E11D48;
+  --theme-accent: #F43F5E;
+  --theme-accent-hover: #E11D48;
+  --theme-accent-fg: #FFFFFF;
+  --theme-hero-from: #881337;
+  --theme-hero-via: #E11D48;
+  --theme-hero-to: #9D174D;
+  --theme-page-bg: #FFF5F7;
+  --theme-surface: #FFFFFF;
+  --theme-header-bg: rgba(255, 249, 251, 0.95);
+  --theme-surface-alt: #FFF0F3;
+  --theme-border: #FECDD3;
+  --theme-input-bg: #FFFFFF;
+  --theme-stripe: linear-gradient(90deg, #E11D48 0%, #FB7185 50%, #D4AF37 100%);
+}
+
+/* =========================================================================
+   CARNAVAL & FIESTA
+   ========================================================================= */
+html[data-theme="carnaval"] {
+  --theme-primary: #0F766E;
+  --theme-primary-hover: #115E59;
+  --theme-primary-text: #0F766E;
+  --theme-accent: #EAB308;
+  --theme-accent-hover: #CA8A04;
+  --theme-accent-fg: #1E293B;
+  --theme-hero-from: #064E3B;
+  --theme-hero-via: #0F766E;
+  --theme-hero-to: #1D4ED8;
+  --theme-page-bg: #F0FDFA;
+  --theme-surface: #FFFFFF;
+  --theme-header-bg: rgba(247, 254, 252, 0.95);
+  --theme-surface-alt: #ECFDF5;
+  --theme-border: #B2F5EA;
+  --theme-input-bg: #FFFFFF;
+  --theme-stripe: linear-gradient(90deg, #0F766E 0%, #EAB308 35%, #EC4899 70%, #2563EB 100%);
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    background-color: var(--theme-page-bg);
+  }
+
+  body {
+    background-color: var(--theme-page-bg);
+    transition: background-color 0.25s ease, color 0.25s ease;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -25,11 +162,256 @@
   }
 }
 
+/* =========================================================================
+   GLOBAL 360 THEME OVERRIDES (ALL NON-NORMAL THEMES)
+   ========================================================================= */
+html[data-theme]:not([data-theme="normal"]) header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background-image: var(--theme-stripe);
+  pointer-events: none;
+}
+
+html[data-theme]:not([data-theme="normal"]) .bg-slate-50 {
+  background-color: var(--theme-page-bg);
+}
+
+html[data-theme]:not([data-theme="normal"]) .bg-white {
+  background-color: var(--theme-surface);
+}
+
+html[data-theme]:not([data-theme="normal"]) .bg-white\/95 {
+  background-color: var(--theme-header-bg);
+}
+
+html[data-theme]:not([data-theme="normal"]) .bg-slate-50\/80,
+html[data-theme]:not([data-theme="normal"]) .bg-slate-50\/70 {
+  background-color: var(--theme-surface-alt);
+}
+
+html[data-theme]:not([data-theme="normal"]) .border-slate-200,
+html[data-theme]:not([data-theme="normal"]) .border-slate-100 {
+  border-color: var(--theme-border);
+}
+
+html[data-theme]:not([data-theme="normal"]) .divide-slate-100 > :not(:first-child) {
+  border-color: var(--theme-border);
+}
+
+/* Brand primary & accent dynamic palette */
+html[data-theme]:not([data-theme="normal"]) .bg-\[\#8B1E3F\] {
+  background-color: var(--theme-primary);
+}
+
+html[data-theme]:not([data-theme="normal"]) .hover\:bg-\[\#68132D\]:hover {
+  background-color: var(--theme-primary-hover);
+}
+
+html[data-theme]:not([data-theme="normal"]) .text-\[\#8B1E3F\] {
+  color: var(--theme-primary-text);
+}
+
+html[data-theme]:not([data-theme="normal"]) .border-\[\#8B1E3F\] {
+  border-color: var(--theme-primary);
+}
+
+html[data-theme]:not([data-theme="normal"]) .bg-\[\#D4AF37\] {
+  background-color: var(--theme-accent);
+  color: var(--theme-accent-fg);
+}
+
+html[data-theme]:not([data-theme="normal"]) .hover\:bg-\[\#C39E2B\]:hover {
+  background-color: var(--theme-accent-hover);
+}
+
+/* Hero Banner Gradient */
+html[data-theme]:not([data-theme="normal"]) .from-\[\#68132D\] {
+  background-image: linear-gradient(
+    135deg,
+    var(--theme-hero-from),
+    var(--theme-hero-via),
+    var(--theme-hero-to)
+  );
+}
+
+/* =========================================================================
+   DARK MODE & HALLOWEEN HIGH-CONTRAST TEXT & INPUTS
+   ========================================================================= */
+html[data-theme="dark"],
+html[data-theme="halloween"] {
+  color: #F1F5F9;
+}
+
+html[data-theme="dark"] .text-slate-900,
+html[data-theme="halloween"] .text-slate-900 {
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .text-slate-800,
+html[data-theme="halloween"] .text-slate-800 {
+  color: #E2E8F0;
+}
+
+html[data-theme="dark"] .text-slate-700,
+html[data-theme="halloween"] .text-slate-700 {
+  color: #CBD5E1;
+}
+
+html[data-theme="dark"] .text-slate-600,
+html[data-theme="halloween"] .text-slate-600 {
+  color: #94A3B8;
+}
+
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="halloween"] .text-slate-500 {
+  color: #94A3B8;
+}
+
+html[data-theme="dark"] .text-slate-400,
+html[data-theme="halloween"] .text-slate-400 {
+  color: #64748B;
+}
+
+html[data-theme="dark"] .bg-slate-100,
+html[data-theme="halloween"] .bg-slate-100 {
+  background-color: var(--theme-surface-alt);
+}
+
+html[data-theme="dark"] .border-slate-300,
+html[data-theme="halloween"] .border-slate-300 {
+  border-color: var(--theme-border);
+}
+
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea,
+html[data-theme="halloween"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="halloween"] select,
+html[data-theme="halloween"] textarea {
+  background-color: var(--theme-input-bg);
+  color: #F8FAFC;
+  border-color: var(--theme-border);
+}
+
+html[data-theme="dark"] option,
+html[data-theme="halloween"] option {
+  background-color: var(--theme-surface);
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .hover\:bg-slate-50:hover,
+html[data-theme="dark"] .hover\:bg-slate-50\/70:hover,
+html[data-theme="dark"] .hover\:bg-slate-100:hover,
+html[data-theme="halloween"] .hover\:bg-slate-50:hover,
+html[data-theme="halloween"] .hover\:bg-slate-50\/70:hover,
+html[data-theme="halloween"] .hover\:bg-slate-100:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] .hover\:text-slate-900:hover,
+html[data-theme="halloween"] .hover\:text-slate-900:hover {
+  color: #FFFFFF;
+}
+
+/* Soft semantic tinted boxes in Dark & Halloween */
+html[data-theme="dark"] .bg-rose-50,
+html[data-theme="dark"] .bg-rose-50\/60,
+html[data-theme="halloween"] .bg-rose-50,
+html[data-theme="halloween"] .bg-rose-50\/60 {
+  background-color: rgba(225, 29, 72, 0.14);
+}
+
+html[data-theme="dark"] .border-rose-200,
+html[data-theme="halloween"] .border-rose-200 {
+  border-color: rgba(251, 113, 133, 0.35);
+}
+
+html[data-theme="dark"] .text-rose-700,
+html[data-theme="dark"] .text-rose-600,
+html[data-theme="halloween"] .text-rose-700,
+html[data-theme="halloween"] .text-rose-600 {
+  color: #FDA4AF;
+}
+
+html[data-theme="dark"] .bg-amber-50,
+html[data-theme="dark"] .bg-amber-50\/50,
+html[data-theme="halloween"] .bg-amber-50,
+html[data-theme="halloween"] .bg-amber-50\/50 {
+  background-color: rgba(245, 158, 11, 0.12);
+}
+
+html[data-theme="dark"] .border-amber-200,
+html[data-theme="halloween"] .border-amber-200 {
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+html[data-theme="dark"] .text-amber-700,
+html[data-theme="halloween"] .text-amber-700 {
+  color: #FCD34D;
+}
+
+html[data-theme="dark"] .bg-emerald-50,
+html[data-theme="dark"] .bg-emerald-50\/40,
+html[data-theme="halloween"] .bg-emerald-50,
+html[data-theme="halloween"] .bg-emerald-50\/40 {
+  background-color: rgba(16, 185, 129, 0.12);
+}
+
+html[data-theme="dark"] .border-emerald-200,
+html[data-theme="halloween"] .border-emerald-200 {
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+html[data-theme="dark"] .text-emerald-700,
+html[data-theme="dark"] .text-emerald-900,
+html[data-theme="dark"] .text-emerald-800\/85,
+html[data-theme="halloween"] .text-emerald-700,
+html[data-theme="halloween"] .text-emerald-900,
+html[data-theme="halloween"] .text-emerald-800\/85 {
+  color: #6EE7B7;
+}
+
+/* =========================================================================
+   SEASONAL AMBIENT PARTICLE ANIMATIONS (LIGHTWEIGHT GPU-ONLY)
+   ========================================================================= */
+@keyframes sazon-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--p-opacity, 0.35);
+  }
+  88% {
+    opacity: var(--p-opacity, 0.35);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 28px), 108vh, 0) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+.sazon-particle {
+  position: absolute;
+  top: -10vh;
+  user-select: none;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: sazon-fall var(--p-duration, 14s) linear var(--p-delay, 0s) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .sazon-particle {
+    display: none;
   }
 }

@@ -19,9 +19,11 @@ import {
   Menu,
   X,
   RefreshCw,
+  Palette,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { ActiveSection, CurrentUser } from '../../types';
+import { EffectiveTheme, THEME_DEFINITIONS } from '../../lib/themes';
 import { BrandLogo } from '../ui/BrandLogo';
 
 interface NavItem {
@@ -48,6 +50,7 @@ const SUPERVISOR_NAV: NavItem[] = [
   { id: 'secBienesSup', label: 'Bienes en Clientes', shortLabel: 'Bienes', icon: <Armchair className="h-4 w-4" /> },
   { id: 'secPreciosPlatos', label: 'Precios y Tipos Platos', shortLabel: 'Precios', icon: <Tags className="h-4 w-4" /> },
   { id: 'secUsuariosSup', label: 'Control de Usuarios', shortLabel: 'Usuarios', icon: <Users className="h-4 w-4" /> },
+  { id: 'secAparienciaSup', label: 'Apariencia y Temas', shortLabel: 'Temas', icon: <Palette className="h-4 w-4" /> },
 ];
 
 const CLIENT_NAV: NavItem[] = [
@@ -64,6 +67,7 @@ interface AppShellProps {
   refreshing: boolean;
   autoSyncing?: boolean;
   lastSyncedAt?: string;
+  activeTheme?: EffectiveTheme;
   children: React.ReactNode;
 }
 
@@ -76,8 +80,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   refreshing,
   autoSyncing = false,
   lastSyncedAt = '',
+  activeTheme = 'normal',
   children,
 }) => {
+  const themeDef = THEME_DEFINITIONS[activeTheme];
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navItems =
@@ -205,7 +211,13 @@ export const AppShell: React.FC<AppShellProps> = ({
             })}
           </nav>
 
-          <div className="mt-6 border-t border-slate-100 px-3 pt-4 text-xs text-slate-400">
+          <div className="mt-6 border-t border-slate-100 px-3 pt-4 text-xs text-slate-400 space-y-2">
+            {activeTheme !== 'normal' && (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                <span>{themeDef.emoji}</span>
+                <span>{themeDef.shortLabel}</span>
+              </div>
+            )}
             <p className="font-mono tabular-nums">RIF J-508474309</p>
           </div>
         </aside>

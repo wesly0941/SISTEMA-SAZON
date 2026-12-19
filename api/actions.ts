@@ -47,6 +47,7 @@ const SUPERVISOR_ONLY_ACTIONS = new Set([
   'update_gasto',
   'delete_gasto',
   'update_tasa',
+  'update_theme',
   'save_employee',
   'delete_employee',
   'pay_period',
@@ -862,6 +863,46 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
       res.status(200).json({ ok: true, tasa });
+      return;
+    }
+
+    if (action === 'update_theme') {
+      const allowedThemes = [
+        'auto',
+        'normal',
+        'dark',
+        'navidad',
+        'halloween',
+        'san_valentin',
+        'carnaval',
+      ];
+      const themeMode =
+        typeof payload.themeMode === 'string' &&
+        allowedThemes.includes(payload.themeMode)
+          ? payload.themeMode
+          : null;
+
+      if (!themeMode) {
+        res.status(400).json({ error: 'Tema visual no válido.' });
+        return;
+      }
+
+      const { error } = await admin.from('app_config').upsert(
+        [
+          {
+            key: 'app_theme',
+            value: themeMode,
+            updated_at: new Date().toISOString(),
+          },
+        ],
+        { onConflict: 'key' }
+      );
+
+      if (error) {
+        res.status(500).json({ error: 'No se pudo guardar el tema visual.' });
+        return;
+      }
+      res.status(200).json({ ok: true, themeMode });
       return;
     }
 
