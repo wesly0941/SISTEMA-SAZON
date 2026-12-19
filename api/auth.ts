@@ -37,7 +37,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const session = getSession(req);
       // Only return public client names (id + nombre) for the Client Portal dropdown — never keys
-      const { data: clientsData, error: clientsError } = await admin
+      const { data: clientsData } = await admin
         .from('clientes')
         .select('id, nombre')
         .order('nombre', { ascending: true });
@@ -50,9 +50,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           id: c.id,
           nombre: c.nombre,
         })),
-        ...(clientsError
-          ? { dbStatus: clientsError.code || 'DB_ERROR' }
-          : {}),
       });
       return;
     }
