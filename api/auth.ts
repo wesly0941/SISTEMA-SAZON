@@ -93,7 +93,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const ip = getClientIp(req);
-    const ipLimitKey = `login_fail_ip:${ip}`;
+    const ipLimitKey = `login_v2_fail_ip:${ip}`;
     const ipCheck = await checkRateLimit(
       ipLimitKey,
       LOGIN_MAX_FAILED_ATTEMPTS,
@@ -122,7 +122,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
-      const userLimitKey = `login_fail_user:${usuario.toLowerCase()}`;
+      const userLimitKey = `login_v2_fail_user:${usuario.toLowerCase()}`;
       const userCheck = await checkRateLimit(
         userLimitKey,
         LOGIN_MAX_FAILED_ATTEMPTS,
@@ -137,11 +137,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
-      const { data: userRow, error } = await admin
+      const { data: userRows, error } = await admin
         .from('usuarios')
-        .select('id, usuario, password, rol')
-        .eq('usuario', usuario)
-        .maybeSingle();
+        .select('id, usuario, password, rol');
+
+      const userRow = (userRows || []).find(
+        (u) => String(u.usuario).trim().toLowerCase() === usuario.toLowerCase()
+      );
 
       if (error || !userRow) {
         await Promise.all([
@@ -203,7 +205,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
-      const clientLimitKey = `login_fail_client:${cliente.toLowerCase()}`;
+      const clientLimitKey = `login_v2_fail_client:${cliente.toLowerCase()}`;
       const clientCheck = await checkRateLimit(
         clientLimitKey,
         LOGIN_MAX_FAILED_ATTEMPTS,

@@ -202,6 +202,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       id="login-username"
                       type="text"
                       autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="Ingrese su usuario"

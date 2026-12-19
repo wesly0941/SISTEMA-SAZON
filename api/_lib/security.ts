@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import bcrypt from 'bcryptjs';
 import { getSupabaseAdmin } from './supabaseAdmin.js';
 
 export type UserRole = 'cocina' | 'supervisor' | 'cliente';
@@ -34,7 +35,9 @@ const memoryRateLimits = new Map<
 >();
 
 function getSessionSecret(): string {
-  const secret = process.env.SESSION_SECRET;
+  const secret = (process.env.SESSION_SECRET || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
   if (!secret || secret.length < 32) {
     throw new Error('SESSION_SECRET_MISSING');
   }
@@ -332,16 +335,17 @@ export async function verifyPassword(
     };
   }
 
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$')) {
-    const admin = getSupabaseAdmin();
-    const { data, error } = await admin.rpc('verify_bcrypt_password', {
-      plain_text: plain,
-      hashed_text: storedHash,
-    });
-    if (error) {
+  if (
+    storedHash.startsWith('$2a$') ||
+    storedHash.startsWith('$2b$') ||
+    storedHash.startsWith('$2y$')
+  ) {
+    try {
+      const matched = await bcrypt.compare(plain, storedHash);
+      return { valid: matched, needsUpgrade: matched };
+    } catch {
       return { valid: false, needsUpgrade: false };
     }
-    return { valid: Boolean(data), needsUpgrade: Boolean(data) };
   }
 
   // Plaintext passwords are NOT accepted once security hardening is active
